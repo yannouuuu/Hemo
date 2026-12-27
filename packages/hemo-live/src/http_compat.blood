@@ -17,18 +17,15 @@ pub layer Http.LiveAuto(cookie_file: str): hemo.core.Http needs { http.Client, s
         if enabled {
             return send_system_tls(cookie_file, request)?
         }
-        let client_req = to_client_request(request)?
         try {
-            let response = http.Client.execute(client_req)?
-            from_client_response(response)
+            execute_native_with_redirects(request)?
         } catch {
             err => {
-                let desc = err.describe()
-                if is_tls_version_alert(desc) {
+                if is_tls_version_alert(err.detail) {
                     state.with_mutex { s => s.enabled = true }
                     send_system_tls(cookie_file, request)?
                 } else {
-                    fail hemo.core.Error.transport(desc)
+                    fail err
                 }
             }
         }

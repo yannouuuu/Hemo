@@ -1,20 +1,18 @@
 /// Live 100% Blood transport layers implementing `hemo.core` algebraic effects
 /// (`Http`, `Clock`, `Retry`, `Auth`) over Blood's first-party `http` + TLS 1.3
-/// client, CookieJar, and redirect middleware.
+/// client, CookieJar, and tracked redirect handling.
 namespace hemo.live
 
-/// Translates `hemo.core.Http` calls into Blood's `http.Client` effect.
-/// Compose with `http.Client.Live`, `http.Client.Cookies`, `http.Client.Redirects`,
-/// and `http.Client.Decompress` at the application root.
+priv const MAX_REDIRECT_HOPS: u32 = 10
+
+/// Translates `hemo.core.Http` calls into Blood's `http.Client` effect while
+/// following HTTP 3xx redirects and tracking the true post-redirect `final_url`.
+/// Compose with `http.Client.Live`, `http.Client.Cookies(jar)`, and
+/// `http.Client.Decompress` (do NOT add `http.Client.Redirects` underneath so
+/// every hop's `Location` is tracked accurately).
 pub layer Http.Live: hemo.core.Http needs { http.Client } {
     fn send(request: hemo.core.HttpRequest) -> hemo.core.HttpResponse fails { hemo.core.Error } {
-        let client_req = to_client_request(request)?
-        let response = try {
-            http.Client.execute(client_req)?
-        } catch {
-            err => fail hemo.core.Error.transport(err.describe())
-        }
-        from_client_response(response)
+        execute_native_with_redirects(request)?
     }
 }
 
@@ -25,8 +23,7 @@ pub layer Clock.Live: hemo.core.Clock needs { std.sys.Clock } {
     }
 }
 
-/// Live retry layer honoring `policy` (non-blocking backoff hook; callers may
-/// wrap with custom scheduling if desired).
+/// Live retry layer honoring `policy`.
 pub layer Retry.Live(policy: hemo.core.RetryPolicy): hemo.core.Retry {
     fn policy() -> hemo.core.RetryPolicy { policy }
 
@@ -48,7 +45,7 @@ pub layer Auth.Static(move session: hemo.core.AuthSession): hemo.core.Auth {
     }
 }
 
-/// Anonymous `hemo.core.Auth` layer used for public unauthenticated endpoints.
+/// Anonymous `hemo.core.Auth` layer used for public or cookie-jar endpoints.
 pub layer Auth.Anonymous: hemo.core.Auth {
     fn session(service_id: str) -> hemo.core.AuthSession fails { hemo.core.Error } {
         hemo.core.AuthSession {
@@ -64,6 +61,163 @@ pub layer Auth.Anonymous: hemo.core.Auth {
     }
 }
 
+/// Resolves an HTTP `Location` redirect target against `current_url`.
+pub fn resolve_redirect_location(current_url: str, location: str) -> str {
+    let trimmed = location.trim()
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        return trimmed
+    }
+    if trimmed.starts_with("//") {
+        return "https:${trimmed}"
+    }
+    let origin = extract_origin(current_url)
+    if trimmed.starts_with("/") {
+        return "${origin}${trimmed}"
+    }
+    let base_dir = extract_dir_base(current_url)
+    "${base_dir}${trimmed}"
+}
+
+/// Executes `request` on Blood's native `http.Client`, following 3xx redirects
+/// and recording the true post-redirect `final_url`.
+priv fn execute_native_with_redirects(
+    request: hemo.core.HttpRequest,
+) -> hemo.core.HttpResponse needs { http.Client } fails { hemo.core.Error } {
+    let current = request.clone()
+    let hops: u32 = 0
+    while hops <= MAX_REDIRECT_HOPS {
+        let client_req = to_client_request(current)?
+        let response = try {
+            http.Client.execute(client_req)?
+        } catch {
+            err => fail hemo.core.Error.transport(err.describe())
+        }
+        if is_redirect_status(response.status) {
+            if response.headers.get("location") is .Some(loc) && hops < MAX_REDIRECT_HOPS {
+                let next_url = resolve_redirect_location(current.url, loc)
+                current = build_redirect_request(current, response.status, next_url)
+                hops += 1
+                continue
+            }
+        }
+        return from_client_response(response, current.url)
+    }
+    fail hemo.core.Error.transport("too many HTTP redirects")
+}
+
+priv fn is_redirect_status(status: u16) -> bool {
+    status == 301 || status == 302 || status == 303 || status == 307 || status == 308
+}
+
+priv fn build_redirect_request(
+    previous: hemo.core.HttpRequest,
+    status: u16,
+    next_url: str,
+) -> hemo.core.HttpRequest {
+    let preserve_post = status == 307 || status == 308
+    if preserve_post && previous.method is .Post {
+        hemo.core.HttpRequest {
+            method: .Post,
+            url: next_url.clone(),
+            headers: strip_sensitive_cross_origin(previous.url, next_url, previous.headers),
+            body: previous.body.clone(),
+        }
+    } else {
+        hemo.core.HttpRequest {
+            method: .Get,
+            url: next_url.clone(),
+            headers: strip_body_and_sensitive_headers(previous.url, next_url, previous.headers),
+            body: "",
+        }
+    }
+}
+
+priv fn strip_sensitive_cross_origin(
+    from_url: str,
+    to_url: str,
+    headers: [hemo.core.Header],
+) -> Vec<hemo.core.Header> {
+    let same = extract_origin(from_url) == extract_origin(to_url)
+    let out: Vec<hemo.core.Header> = []
+    for h in headers {
+        if !same && is_sensitive_header(h.name) {
+            continue
+        }
+        out.push(h.clone())
+    }
+    out
+}
+
+priv fn strip_body_and_sensitive_headers(
+    from_url: str,
+    to_url: str,
+    headers: [hemo.core.Header],
+) -> Vec<hemo.core.Header> {
+    let same = extract_origin(from_url) == extract_origin(to_url)
+    let out: Vec<hemo.core.Header> = []
+    for h in headers {
+        if h.name == "Content-Type" || h.name == "content-type" {
+            continue
+        }
+        if !same && is_sensitive_header(h.name) {
+            continue
+        }
+        out.push(h.clone())
+    }
+    out
+}
+
+priv fn is_sensitive_header(name: str) -> bool {
+    name == "Authorization"
+        || name == "authorization"
+        || name == "Cookie"
+        || name == "cookie"
+        || name == "X-TYPO3-RequestToken"
+}
+
+priv fn extract_origin(url: str) -> str {
+    let scheme_end = try {
+        url.find("://")?
+    } catch {
+        NotFound { .. } => return url.clone()
+    }
+    let host_start = scheme_end + 3
+    let i = host_start
+    while i < url.len() {
+        let b = url.byte(i)
+        if b == '/' || b == '?' || b == '#' {
+            let slice: view str = url[0..i]
+            return slice.to_owned()
+        }
+        i += 1
+    }
+    url.clone()
+}
+
+priv fn extract_dir_base(url: str) -> str {
+    let cut = find_query_or_hash(url)
+    let i = cut
+    let scheme_end = try { url.find("://")? + 3 } catch { NotFound { .. } => 0u64 }
+    while i > scheme_end {
+        i -= 1
+        if url.byte(i) == '/' {
+            let slice: view str = url[0..(i + 1)]
+            return slice.to_owned()
+        }
+    }
+    "${extract_origin(url)}/"
+}
+
+priv fn find_query_or_hash(url: str) -> u64 {
+    for i in 0..url.len() {
+        let b = url.byte(i)
+        if b == '?' || b == '#' {
+            return i
+        }
+    }
+    url.len()
+}
+
 priv fn to_client_request(
     request: hemo.core.HttpRequest,
 ) -> http.ClientRequest fails { hemo.core.Error } {
@@ -73,7 +227,7 @@ priv fn to_client_request(
     }
     let out = base
     for h in request.headers {
-        // Skip empty auth headers when running unauthenticated public queries.
+        // Skip empty auth headers when running unauthenticated or cookie-jar queries.
         if h.value.is_empty() {
             continue
         }
@@ -86,7 +240,10 @@ priv fn to_client_request(
     out
 }
 
-priv fn from_client_response(response: http.ClientResponse) -> hemo.core.HttpResponse {
+priv fn from_client_response(
+    response: http.ClientResponse,
+    final_url: str,
+) -> hemo.core.HttpResponse {
     let headers: Vec<hemo.core.Header> = []
     let entries = response.headers.entries()
     for e in entries {
@@ -98,6 +255,6 @@ priv fn from_client_response(response: http.ClientResponse) -> hemo.core.HttpRes
         status: response.status,
         headers,
         body,
-        final_url: response.url.clone(),
+        final_url: final_url.clone(),
     }
 }
