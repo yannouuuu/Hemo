@@ -40,7 +40,7 @@ pub fn send_with_retry(
 }
 
 /// Fetches a JSON response body with full effect composition:
-/// `Cache` lookup -> `Auth` session -> `Http` with `Retry` -> `Cache` store.
+/// `Cache` lookup -> `Auth` session -> `Http` GET with `Retry` -> `Cache` store.
 /// On HTTP 401, invalidates the session once and re-authenticates.
 pub fn fetch_authenticated_cached(
     service_id: str,
@@ -51,7 +51,24 @@ pub fn fetch_authenticated_cached(
     if read_fresh_cache(cache_key) is .Some(cached) {
         return cached
     }
-    let body = fetch_with_auth_refresh(service_id, url)?
+    let body = fetch_with_auth_refresh(service_id, HttpRequest.get(url))?
+    Cache.put(cache_key, body, ttl_ms)
+    log_info(.LogCacheStore, cache_key)
+    body
+}
+
+/// Sends an authenticated HTTP request with the same `Cache` -> `Auth` ->
+/// `Retry` -> 401-refresh pipeline as `fetch_authenticated_cached`.
+pub fn send_authenticated_cached(
+    service_id: str,
+    cache_key: str,
+    move request: HttpRequest,
+    ttl_ms: u64,
+) -> str needs { Http, Auth, Cache, Retry, Clock, Logger, I18n } fails { Error } {
+    if read_fresh_cache(cache_key) is .Some(cached) {
+        return cached
+    }
+    let body = fetch_with_auth_refresh(service_id, move request)?
     Cache.put(cache_key, body, ttl_ms)
     log_info(.LogCacheStore, cache_key)
     body
@@ -92,18 +109,18 @@ priv fn read_fresh_cache(
 
 priv fn fetch_with_auth_refresh(
     service_id: str,
-    url: str,
+    move base_request: HttpRequest,
 ) -> str needs { Http, Auth, Retry, Clock, Logger, I18n } fails { Error } {
     let session = ensure_valid_session(service_id)?
-    let request = attach_session(HttpRequest.get(url), session)
+    let first_req = attach_session(base_request.clone(), session)
     try {
-        send_with_retry(request)?.body
+        send_with_retry(first_req)?.body
     } catch {
         Error { kind: .AuthExpired, .. } => {
             log_warn(.LogAuthExpired, service_id)
             Auth.invalidate(service_id)
             let renewed = ensure_valid_session(service_id)?
-            let retry_req = attach_session(HttpRequest.get(url), renewed)
+            let retry_req = attach_session(move base_request, renewed)
             send_with_retry(retry_req)?.body
         }
         err => fail err
