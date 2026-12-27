@@ -1,6 +1,6 @@
 /// Live 100% Blood HTTPS/TLS 1.3 + CookieJar + CAS SSO runner for `hemo-cli`.
-/// Swaps `hemo.core.Http.Mock` for `hemo.live.Http.Live` while reusing the exact
-/// same pure `hemo.moodle` client operations unchanged.
+/// Swaps `hemo.core.Http.Mock` for `hemo.live.Http.Live` while reusing the
+/// shared `dispatch_moodle_command` pipeline unchanged.
 namespace hemo.cli
 
 /// Runs a Moodle CLI command live over real Blood TLS 1.3 + HTTP/1.1.
@@ -19,12 +19,7 @@ priv fn execute_live(
     std.tasks.Tasks,
 } fails { hemo.core.Error } {
     let base_url = resolve_live_url(options)?
-    let raw_jar = try {
-        http.CookieJar.new()?
-    } catch {
-        std.sys.IoError { .. } => fail hemo.core.Error.transport("failed to initialize cookie jar")
-    }
-    let jar = Shared.new_mutex(move raw_jar)
+    let jar = init_cookie_jar()?
     defer Shared.release_mutex(move jar)
 
     provide {
@@ -40,61 +35,25 @@ priv fn execute_live(
         hemo.core.Logger.Memory(),
         hemo.core.I18n.Catalog(options.locale),
     } {
-        let base_cfg = hemo.moodle.Config { base_url }
-        if options.command is .MoodlePublicConfig {
-            let data = hemo.moodle.get_public_config(base_cfg)?
-            return format_envelope_with(
-                "moodle",
-                "public-config",
-                .CliLiveComplete,
-                data,
-                options.include_logs,
-                options.compact,
-            )
-        }
-
-        // Check for explicit Web Service token first, then CAS web session credentials.
-        if std.sys.Env.var("HEMO_MOODLE_TOKEN") is .Some(token) && !token.is_empty() {
-            let session = hemo.core.AuthSession {
-                service_id: "moodle",
-                kind: .BearerToken,
-                token,
-                expires_at_ms: std.u64.MAX,
-            }
-            return provide { hemo.live.Auth.Static(move session) } {
-                dispatch_live_moodle(base_cfg, options)?
-            }
-        }
-
-        let user_opt = std.sys.Env.var("HEMO_CAS_USER")
-        let pass_opt = std.sys.Env.var("HEMO_CAS_PASS")
-        if user_opt is .Some(username) && pass_opt is .Some(password) && !username.is_empty() {
-            let pub_cfg = hemo.moodle.get_public_config(base_cfg)?
-            let cas_url = pub_cfg.cas_login_url ?? "${base_cfg.base_url}/login/index.php?authCAS=CAS"
-            let landed_html = hemo.live.perform_cas_login(cas_url, username, password)?
-            let .Some(sesskey) = hemo.live.extract_moodle_sesskey(landed_html) else {
-                fail hemo.core.Error.cas_rejected("authenticated page did not expose Moodle sesskey")
-            }
-            let ajax_cfg = hemo.moodle.Config {
-                base_url: base_cfg.base_url.clone(),
-                transport: .Ajax,
-                sesskey,
-            }
-            return provide { hemo.live.Auth.Anonymous } {
-                dispatch_live_moodle(ajax_cfg, options)?
-            }
-        }
-
-        fail hemo.core.Error.auth_required("set HEMO_MOODLE_TOKEN or HEMO_CAS_USER + HEMO_CAS_PASS")
+        run_live_session(hemo.moodle.Config { base_url }, options)?
     }
 }
 
-priv fn dispatch_live_moodle(
-    config: hemo.moodle.Config,
+priv fn init_cookie_jar() -> Shared<Mutex<http.CookieJar>> needs { std.sys.Random } fails { hemo.core.Error } {
+    let raw_jar = try {
+        http.CookieJar.new()?
+    } catch {
+        std.sys.IoError { .. } => fail hemo.core.Error.transport("failed to initialize cookie jar")
+    }
+    Shared.new_mutex(move raw_jar)
+}
+
+priv fn run_live_session(
+    base_cfg: hemo.moodle.Config,
     options: CliOptions,
 ) -> str needs {
+    std.sys.Env,
     hemo.core.Http,
-    hemo.core.Auth,
     hemo.core.Cache,
     hemo.core.Retry,
     hemo.core.Clock,
@@ -103,42 +62,75 @@ priv fn dispatch_live_moodle(
     hemo.core.CacheControl,
     hemo.core.LoggerControl,
 } fails { hemo.core.Error } {
-    match options.command {
-        .MoodleSiteInfo => {
-            let data = hemo.moodle.get_site_info(config)?
-            format_envelope_with("moodle", "site-info", .CliLiveComplete, data, options.include_logs, options.compact)
+    if options.command is .MoodlePublicConfig {
+        return provide { hemo.live.Auth.Anonymous } {
+            dispatch_moodle_command(base_cfg, options, .CliLiveComplete)?
         }
-        .MoodleCourses => {
-            let data = hemo.moodle.get_courses(config)?
-            format_envelope_with("moodle", "courses", .CliLiveComplete, data, options.include_logs, options.compact)
-        }
-        .MoodleContents => {
-            let data = hemo.moodle.get_course_contents(config, options.course_id)?
-            format_envelope_with("moodle", "contents", .CliLiveComplete, data, options.include_logs, options.compact)
-        }
-        .MoodleFiles => {
-            let sections = hemo.moodle.get_course_contents(config, options.course_id)?
-            let data = hemo.moodle.flatten_files(sections)
-            format_envelope_with("moodle", "files", .CliLiveComplete, data, options.include_logs, options.compact)
-        }
-        .MoodleAssignments => {
-            let filter: Vec<u64> = if options.course_id_explicit {
-                [options.course_id]
-            } else {
-                []
-            }
-            let data = hemo.moodle.get_assignments(config, filter)?
-            format_envelope_with("moodle", "assignments", .CliLiveComplete, data, options.include_logs, options.compact)
-        }
-        .MoodleAnnouncements => {
-            let data = if options.course_id_explicit {
-                hemo.moodle.get_course_announcements(config, options.course_id)?
-            } else {
-                hemo.moodle.get_announcements(config)?
-            }
-            format_envelope_with("moodle", "announcements", .CliLiveComplete, data, options.include_logs, options.compact)
-        }
-        _ => fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "--live supports moodle subcommands")
+    }
+    if std.sys.Env.var("HEMO_MOODLE_TOKEN") is .Some(token) && !token.is_empty() {
+        return run_live_with_token(base_cfg, token, options)?
+    }
+    let user_opt = std.sys.Env.var("HEMO_CAS_USER")
+    let pass_opt = std.sys.Env.var("HEMO_CAS_PASS")
+    if user_opt is .Some(username) && pass_opt is .Some(password) && !username.is_empty() {
+        return run_live_with_cas(base_cfg, username, password, options)?
+    }
+    fail hemo.core.Error.auth_required("set HEMO_MOODLE_TOKEN or HEMO_CAS_USER + HEMO_CAS_PASS")
+}
+
+priv fn run_live_with_token(
+    base_cfg: hemo.moodle.Config,
+    token: str,
+    options: CliOptions,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let session = hemo.core.AuthSession {
+        service_id: "moodle",
+        kind: .BearerToken,
+        token: token.clone(),
+        expires_at_ms: std.u64.MAX,
+    }
+    provide { hemo.live.Auth.Static(move session) } {
+        dispatch_moodle_command(base_cfg, options, .CliLiveComplete)?
+    }
+}
+
+priv fn run_live_with_cas(
+    base_cfg: hemo.moodle.Config,
+    username: str,
+    password: str,
+    options: CliOptions,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let pub_cfg = hemo.moodle.get_public_config(base_cfg)?
+    let cas_url = pub_cfg.cas_login_url ?? "${base_cfg.base_url}/login/index.php?authCAS=CAS"
+    let landed_html = hemo.live.perform_cas_login(cas_url, username, password)?
+    let .Some(sesskey) = hemo.live.extract_moodle_sesskey(landed_html) else {
+        fail hemo.core.Error.cas_rejected("authenticated page did not expose Moodle sesskey")
+    }
+    let ajax_cfg = hemo.moodle.Config {
+        base_url: base_cfg.base_url.clone(),
+        transport: .Ajax,
+        sesskey,
+    }
+    provide { hemo.live.Auth.Anonymous } {
+        dispatch_moodle_command(ajax_cfg, options, .CliLiveComplete)?
     }
 }
 

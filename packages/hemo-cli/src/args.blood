@@ -31,82 +31,43 @@ priv struct CliOptions {
     compact: bool
 }
 
+priv struct ArgParseState {
+    locale: hemo.core.Locale
+    live: bool = false
+    base_url: str = ""
+    fixtures_dir: str = "fixtures"
+    semester_id: str = "S3"
+    course_id: u64 = 101
+    course_id_explicit: bool = false
+    include_logs: bool = false
+    compact: bool = false
+    show_help: bool = false
+    positionals: Vec<str> = []
+}
+
 /// Parses CLI arguments into `CliOptions`, using `default_locale` unless
 /// overridden with `--lang <en|fr>`.
 priv fn parse_args(
     args: Vec<str>,
     default_locale: hemo.core.Locale,
 ) -> CliOptions fails { hemo.core.Error } {
-    let locale = default_locale
-    let live = false
-    let base_url = ""
-    let fixtures_dir = "fixtures"
-    let semester_id = "S3"
-    let course_id: u64 = 101
-    let course_id_explicit = false
-    let include_logs = false
-    let compact = false
-    let show_help = false
-    let positionals: Vec<str> = []
-
+    let state = ArgParseState { locale: default_locale }
     let i: u64 = 0
     while i < args.len() {
-        let token = args[i]
-        if token == "-h" || token == "--help" {
-            show_help = true
-            i += 1
-        } else if token == "--live" {
-            live = true
-            i += 1
-        } else if token == "--logs" {
-            include_logs = true
-            i += 1
-        } else if token == "--compact" {
-            compact = true
-            i += 1
-        } else if token == "--url" {
-            base_url = next_value(args, i, "--url")?
-            i += 2
-        } else if token == "--lang" {
-            let raw = next_value(args, i, "--lang")?
-            locale = hemo.core.Locale.from_str(raw)?
-            i += 2
-        } else if token == "--fixtures" {
-            fixtures_dir = next_value(args, i, "--fixtures")?
-            i += 2
-        } else if token == "--semester" {
-            semester_id = next_value(args, i, "--semester")?
-            i += 2
-        } else if token == "--course" {
-            let raw = next_value(args, i, "--course")?
-            course_id = parse_course_id(raw)?
-            course_id_explicit = true
-            i += 2
-        } else if token.starts_with("-") {
-            fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, token)
-        } else {
-            positionals.push(token.clone())
-            i += 1
-        }
+        i += consume_token(args, i, mut state)?
     }
-
-    let command = if show_help {
-        Command.Help
-    } else {
-        resolve_command(positionals)?
-    }
-
+    let command = if state.show_help { Command.Help } else { resolve_command(state.positionals)? }
     CliOptions {
         command,
-        locale,
-        live,
-        base_url,
-        fixtures_dir,
-        semester_id,
-        course_id,
-        course_id_explicit,
-        include_logs,
-        compact,
+        locale: state.locale,
+        live: state.live,
+        base_url: state.base_url,
+        fixtures_dir: state.fixtures_dir,
+        semester_id: state.semester_id,
+        course_id: state.course_id,
+        course_id_explicit: state.course_id_explicit,
+        include_logs: state.include_logs,
+        compact: state.compact,
     }
 }
 
@@ -119,6 +80,63 @@ priv fn render_help() -> str needs { hemo.core.I18n } {
     let flags = hemo.core.I18n.translate(.CliUsageFlags)
     let services = "demo | scodoc <semesters|bulletin|absences> | moodle <public-config|site-info|courses|contents|assignments|files|announcements>"
     "${banner}\n${note}\n\n${header}\n${cmd_label}: ${services}\n${flags}  --semester <id>  --course <id>\n"
+}
+
+priv fn consume_token(
+    args: Vec<str>,
+    index: u64,
+    mut state: ArgParseState,
+) -> u64 fails { hemo.core.Error } {
+    let token = args[index]
+    if apply_bool_flag(token, mut state) {
+        return 1
+    }
+    if token.starts_with("-") {
+        return apply_value_flag(args, index, mut state)?
+    }
+    state.positionals.push(token.clone())
+    1
+}
+
+priv fn apply_bool_flag(token: str, mut state: ArgParseState) -> bool {
+    if token == "-h" || token == "--help" {
+        state.show_help = true
+        true
+    } else if token == "--live" {
+        state.live = true
+        true
+    } else if token == "--logs" {
+        state.include_logs = true
+        true
+    } else if token == "--compact" {
+        state.compact = true
+        true
+    } else {
+        false
+    }
+}
+
+priv fn apply_value_flag(
+    args: Vec<str>,
+    index: u64,
+    mut state: ArgParseState,
+) -> u64 fails { hemo.core.Error } {
+    let flag = args[index]
+    if flag == "--url" {
+        state.base_url = next_value(args, index, flag)?
+    } else if flag == "--lang" {
+        state.locale = hemo.core.Locale.from_str(next_value(args, index, flag)?)?
+    } else if flag == "--fixtures" {
+        state.fixtures_dir = next_value(args, index, flag)?
+    } else if flag == "--semester" {
+        state.semester_id = next_value(args, index, flag)?
+    } else if flag == "--course" {
+        state.course_id = parse_course_id(next_value(args, index, flag)?)?
+        state.course_id_explicit = true
+    } else {
+        fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, flag)
+    }
+    2
 }
 
 priv fn next_value(args: Vec<str>, index: u64, flag: str) -> str fails { hemo.core.Error } {
@@ -153,40 +171,50 @@ priv fn resolve_command(positionals: Vec<str>) -> Command fails { hemo.core.Erro
         return .Demo
     }
     if first == "scodoc" {
-        if positionals.len() < 2 {
-            return .ScodocBulletin
-        }
-        let sub = positionals[1]
-        if sub == "semesters" {
-            return .ScodocSemesters
-        } else if sub == "bulletin" {
-            return .ScodocBulletin
-        } else if sub == "absences" {
-            return .ScodocAbsences
-        }
-        fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "scodoc $sub")
+        return resolve_scodoc_command(positionals)?
     }
     if first == "moodle" {
-        if positionals.len() < 2 {
-            return .MoodleCourses
-        }
-        let sub = positionals[1]
-        if sub == "public-config" || sub == "config" {
-            return .MoodlePublicConfig
-        } else if sub == "site-info" || sub == "profile" {
-            return .MoodleSiteInfo
-        } else if sub == "courses" {
-            return .MoodleCourses
-        } else if sub == "contents" || sub == "sections" {
-            return .MoodleContents
-        } else if sub == "assignments" {
-            return .MoodleAssignments
-        } else if sub == "files" {
-            return .MoodleFiles
-        } else if sub == "announcements" {
-            return .MoodleAnnouncements
-        }
-        fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "moodle $sub")
+        return resolve_moodle_command(positionals)?
     }
     fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, first)
+}
+
+priv fn resolve_scodoc_command(positionals: Vec<str>) -> Command fails { hemo.core.Error } {
+    if positionals.len() < 2 {
+        return .ScodocBulletin
+    }
+    let sub = positionals[1]
+    if sub == "semesters" {
+        .ScodocSemesters
+    } else if sub == "bulletin" {
+        .ScodocBulletin
+    } else if sub == "absences" {
+        .ScodocAbsences
+    } else {
+        fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "scodoc $sub")
+    }
+}
+
+priv fn resolve_moodle_command(positionals: Vec<str>) -> Command fails { hemo.core.Error } {
+    if positionals.len() < 2 {
+        return .MoodleCourses
+    }
+    let sub = positionals[1]
+    if sub == "public-config" || sub == "config" {
+        .MoodlePublicConfig
+    } else if sub == "site-info" || sub == "profile" {
+        .MoodleSiteInfo
+    } else if sub == "courses" {
+        .MoodleCourses
+    } else if sub == "contents" || sub == "sections" {
+        .MoodleContents
+    } else if sub == "assignments" {
+        .MoodleAssignments
+    } else if sub == "files" {
+        .MoodleFiles
+    } else if sub == "announcements" {
+        .MoodleAnnouncements
+    } else {
+        fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "moodle $sub")
+    }
 }
