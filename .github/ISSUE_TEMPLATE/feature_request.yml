@@ -1,5 +1,5 @@
 name: Feature Request
-description: Suggest an improvement to hemo-core effects, existing services, i18n, or CLI.
+description: Suggest a new endpoint, effect, transport improvement, or CLI feature in Hemo.
 labels: ["enhancement"]
 body:
   - type: dropdown
@@ -10,6 +10,7 @@ body:
         - hemo-core
         - hemo-scodoc
         - hemo-moodle
+        - hemo-live
         - hemo-cli
         - i18n
         - docs / site
@@ -19,7 +20,7 @@ body:
     id: problem
     attributes:
       label: Motivation
-      description: What problem does this solve, and why does it fit Hemo's experimental scope?
+      description: Which API capability or workflow does this add?
     validations:
       required: true
   - type: textarea
@@ -34,5 +35,5 @@ body:
     attributes:
       label: Architecture Check
       options:
-        - label: Keeps `hemo-core` strictly service-agnostic and preserves offline mock-only security posture.
+        - label: Keeps `hemo-core` strictly service-agnostic and keeps transport isolated in `hemo-live`.
           required: true

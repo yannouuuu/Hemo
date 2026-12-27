@@ -1,21 +1,20 @@
-{
-  "semesters": [
-    {
-      "formsemestre_id": "S3",
-      "titre": "BUT Informatique — Semestre 3",
-      "annee_scolaire": "2025-2026",
-      "moyenne": "14.79",
-      "rang": {
-        "value": 8,
-        "total": 78
-      }
-    },
-    {
-      "formsemestre_id": "S4",
-      "titre": "BUT Informatique — Semestre 4",
-      "annee_scolaire": "2025-2026",
-      "moyenne": "~",
-      "rang": null
-    }
-  ]
-}
+[
+  {
+    "formsemestre_id": 140,
+    "semestre_id": 1,
+    "titre": "BUT Informatique - Semestre 1",
+    "annee_scolaire": "2024-2025"
+  },
+  {
+    "formsemestre_id": 141,
+    "semestre_id": 2,
+    "titre": "BUT Informatique - Semestre 2",
+    "annee_scolaire": "2024-2025"
+  },
+  {
+    "formsemestre_id": 142,
+    "semestre_id": 3,
+    "titre": "BUT Informatique - Semestre 3",
+    "annee_scolaire": "2025-2026"
+  }
+]

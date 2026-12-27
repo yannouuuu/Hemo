@@ -52,6 +52,7 @@ pub struct HttpResponse {
     pub status: u16
     pub headers: Vec<Header> = []
     pub body: str = ""
+    pub final_url: str = ""
 }
 
 /// Builds a 200 OK response with the given body.
@@ -69,8 +70,8 @@ pub fn HttpResponse.is_ok(response: HttpResponse) -> bool {
     response.status >= 200 && response.status <= 299
 }
 
-/// Effect abstracting HTTP transport. Production TLS is intentionally omitted
-/// in this experimental lab toolkit; supply `Http.Mock` in tests and demos.
+/// Effect abstracting HTTP transport. Supply a live transport layer (such as
+/// `hemo.live.Http.Live`) for real HTTPS requests or `Http.Mock` in tests.
 pub service Http {
     fn send(request: HttpRequest) -> HttpResponse fails { Error }
 }
@@ -97,7 +98,6 @@ pub enum AuthKind {
 }
 
 /// Opaque authentication session returned by the `Auth` effect.
-/// Contains only synthetic tokens in this experimental repository.
 @derive(Eq, Show)
 pub struct AuthSession {
     pub service_id: str

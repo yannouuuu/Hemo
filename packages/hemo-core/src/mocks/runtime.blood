@@ -1,0 +1,108 @@
+/// In-memory mock layers for runtime utility effects (`Clock`, `Logger`, `Retry`).
+namespace hemo.core
+
+// ---------------------------------------------------------------------------
+// Clock mock layers
+// ---------------------------------------------------------------------------
+
+/// Stateless `Clock` layer that always returns `now_ms`.
+pub layer Clock.Fixed(now_ms: u64): Clock {
+    fn now_ms() -> u64 { now_ms }
+}
+
+/// Control surface for advancing or resetting `Clock.Manual`.
+pub service ClockControl {
+    fn set_ms(now_ms: u64)
+    fn advance_ms(delta_ms: u64)
+}
+
+/// Mutable in-memory `Clock` layer backed by a `Shared<Mutex<u64>>`.
+pub layer Clock.Manual(initial_ms: u64): Clock, ClockControl {
+    let state: Shared<Mutex<u64>> = Shared.new_mutex(initial_ms)
+
+    fn now_ms() -> u64 {
+        state.with_mutex { t => t }
+    }
+
+    fn set_ms(now_ms: u64) {
+        state.with_mutex { t => t = now_ms }
+    }
+
+    fn advance_ms(delta_ms: u64) {
+        state.with_mutex { t => t += delta_ms }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Logger mock layers
+// ---------------------------------------------------------------------------
+
+/// Discards all log entries.
+pub layer Logger.Null: Logger {
+    fn record(entry: LogEntry) {
+        let _ = entry
+    }
+}
+
+/// Control surface for inspecting logs captured by `Logger.Memory`.
+pub service LoggerControl {
+    fn entries() -> Vec<LogEntry>
+    fn len() -> u64
+    fn clear()
+}
+
+/// In-memory `Logger` layer that records every localized `LogEntry`.
+pub layer Logger.Memory(): Logger, LoggerControl {
+    let state: Shared<Mutex<Vec<LogEntry>>> = Shared.new_mutex([])
+
+    fn record(entry: LogEntry) {
+        state.with_mutex { entries => entries.push(entry.clone()) }
+    }
+
+    fn entries() -> Vec<LogEntry> {
+        state.with_mutex { entries => entries.clone() }
+    }
+
+    fn len() -> u64 {
+        state.with_mutex { entries => entries.len() }
+    }
+
+    fn clear() {
+        state.with_mutex { entries => entries.clear() }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Retry mock layer
+// ---------------------------------------------------------------------------
+
+/// Counters recorded by `Retry.Immediate` without sleeping.
+@derive(Copy, Eq, Show)
+pub struct RetryStats {
+    pub waits: u64 = 0
+    pub total_delay_ms: u64 = 0
+}
+
+/// Control surface for inspecting backoff waits during deterministic tests.
+pub service RetryControl {
+    fn stats() -> RetryStats
+}
+
+/// Deterministic `Retry` layer that records delays immediately without sleeping.
+pub layer Retry.Immediate(policy: RetryPolicy): Retry, RetryControl {
+    let state: Shared<Mutex<RetryStats>> = Shared.new_mutex(RetryStats {})
+
+    fn policy() -> RetryPolicy { policy }
+
+    fn wait(attempt: u32, delay_ms: u64) {
+        let _ = attempt
+        state.with_mutex { s =>
+            s.waits += 1
+            s.total_delay_ms += delay_ms
+        }
+    }
+
+    fn stats() -> RetryStats {
+        state.with_mutex { s => s }
+    }
+}

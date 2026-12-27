@@ -33,6 +33,9 @@ jobs:
       - name: Show Blood version
         run: blood --version
 
+      - name: Fetch locked Blood packages
+        run: blood pkg fetch
+
       - name: Verify hemo-core remains service-agnostic
         run: |
           if grep -qiE 'scodoc|moodle' packages/hemo-core/src/*.blood; then
@@ -49,15 +52,22 @@ jobs:
       - name: Run Blood test suite
         run: blood test
 
-      - name: Build CLI binary and run offline EN/FR mock demos
+      - name: Build CLI binary and run offline EN/FR demos
         run: |
           blood build hemo.cli.main -o ./hemo
           ./hemo --help
           ./hemo --help --lang fr
           ./hemo demo --lang en --compact > /dev/null
           ./hemo demo --lang fr --logs --compact > /dev/null
-          ./hemo scodoc bulletin --semester S3 --compact > /dev/null
+          ./hemo scodoc init --compact > /dev/null
+          ./hemo scodoc semesters --compact > /dev/null
+          ./hemo scodoc bulletin --semester 142 --compact > /dev/null
+          ./hemo scodoc absences --semester 142 --compact > /dev/null
+          ./hemo scodoc histograms --semester 142 --compact > /dev/null
+          ./hemo moodle site-info --compact > /dev/null
           ./hemo moodle courses --compact > /dev/null
+          ./hemo moodle contents --course 101 --compact > /dev/null
+          ./hemo moodle assignments --compact > /dev/null
 
   site:
     name: Static Site & Link Sanity Check

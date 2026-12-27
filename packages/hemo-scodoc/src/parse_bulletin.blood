@@ -1,0 +1,631 @@
+/// Pure JSON normalizers for ScoDoc_Notes / Passerelle bulletins.
+/// Supports BUT (ScoDoc 9+ object-keyed `ues`, `ues_capitalisees`, `ressources`,
+/// `saes`), classic DUT (`ue` -> `module` -> `evaluation`), and unpublished
+/// bulletins (`publie: false`).
+namespace hemo.scodoc
+
+/// Parses a bulletin payload (either wrapped under `"relevé"`/`"releve"` or bare).
+pub fn parse_bulletin(raw_json: str) -> Bulletin fails { hemo.core.Error } {
+    parse_bulletin_for("", raw_json)?
+}
+
+/// Parses a bulletin payload, supplying `fallback_semester_id` when the payload
+/// omits an explicit `formsemestre_id`.
+pub fn parse_bulletin_for(
+    fallback_semester_id: str,
+    raw_json: str,
+) -> Bulletin fails { hemo.core.Error } {
+    let doc = parse_checked_doc(raw_json)?
+    let root = doc.root()
+    let releve = get_releve_node(root) ?? root
+    parse_bulletin_node(fallback_semester_id, releve)?
+}
+
+/// Normalizes an already-located `relevé` JSON node into a `Bulletin`.
+priv fn parse_bulletin_node(
+    fallback_semester_id: str,
+    releve: std.json.DocNode,
+) -> Bulletin fails { hemo.core.Error } {
+    if !releve.is_object() {
+        fail hemo.core.Error.parse("expected JSON object for ScoDoc bulletin")
+    }
+    if !opt_bool_flex(releve, "publie", true) {
+        return build_unpublished_bulletin(fallback_semester_id, releve)
+    }
+    let kind = opt_str(releve, "type") ?? ""
+    if kind == "BUT" || releve.get("ues") is .Some(_) || releve.get("ressources") is .Some(_) {
+        parse_but_bulletin(fallback_semester_id, releve)
+    } else if kind == "DUT" || releve.get("ue") is .Some(_) {
+        parse_dut_bulletin(fallback_semester_id, releve)
+    } else {
+        fail hemo.core.Error.parse("unrecognized ScoDoc bulletin structure")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BUT bulletin (ScoDoc 9+ / Passerelle v6-v8)
+// ---------------------------------------------------------------------------
+
+priv fn parse_but_bulletin(
+    fallback_semester_id: str,
+    releve: std.json.DocNode,
+) -> Bulletin {
+    let sem = releve.get("semestre")
+    let ue_decisions = if sem is .Some(s) { parse_ue_decision_map(s) } else { Map.new() }
+    let titles = build_module_title_map(releve)
+    let overall_grade = if sem is .Some(s) { field_grade_stats(s, "notes") } else { empty_grade_stats() }
+    let rank: Option<Rank> = if sem is .Some(s) { field_rank(s, "rang") } else { .None }
+    let ects = if sem is .Some(s) { field_ects(s, "ECTS") } else { EctsProgress { acquired: 0.0, total: 0.0 } }
+    Bulletin {
+        format: .But,
+        published: true,
+        unpublished_message: "",
+        semester_id: resolve_but_semester_id(fallback_semester_id, releve),
+        semester_number: if sem is .Some(s) { flex_u32(s, "numero") ?? 0u32 } else { 0u32 },
+        formation_title: parse_formation_title(releve),
+        groups: parse_but_groups(releve),
+        enrollment_date: if sem is .Some(s) { opt_str(s, "inscription") ?? "" } else { "" },
+        student: parse_student_profile(releve),
+        overall_grade,
+        rank,
+        ects,
+        decision: parse_but_decision(releve),
+        badges: parse_but_badges(releve),
+        appreciations: parse_appreciations(releve),
+        units: parse_but_all_units(releve, ue_decisions, titles),
+        modules: parse_but_all_modules(releve),
+    }
+}
+
+priv fn parse_but_all_units(
+    releve: std.json.DocNode,
+    decisions: Map<str, str>,
+    titles: Map<str, str>,
+) -> Vec<TeachingUnit> {
+    let units: Vec<TeachingUnit> = []
+    if releve.get("ues") is .Some(ues_node) {
+        append_but_units(mut units, ues_node, false, decisions, titles)
+    }
+    if releve.get("ues_capitalisees") is .Some(cap_node) {
+        append_but_units(mut units, cap_node, true, decisions, titles)
+    }
+    units.sort_by { a, b => compare_u32(a.number, b.number) }
+    units
+}
+
+priv fn append_but_units(
+    mut out: Vec<TeachingUnit>,
+    ues_node: std.json.DocNode,
+    force_cap: bool,
+    decisions: Map<str, str>,
+    titles: Map<str, str>,
+) {
+    if !ues_node.is_object() {
+        return
+    }
+    let it = ues_node.fields()
+    while it.next(ues_node) is .Some(field) {
+        let code = field.key_str()
+        let node = field.value
+        if node.is_object() {
+            out.push(parse_but_unit(code, node, force_cap, decisions, titles))
+        }
+    }
+}
+
+priv fn parse_but_unit(
+    code: str,
+    node: std.json.DocNode,
+    force_cap: bool,
+    decisions: Map<str, str>,
+    titles: Map<str, str>,
+) -> TeachingUnit {
+    let cap_date = opt_str(node, "date_capitalisation") ?? ""
+    let capitalized = force_cap || !cap_date.is_empty()
+    let is_bonus = (flex_u32(node, "type") ?? 0u32) == 1
+    let avg = field_grade(node, "moyenne")
+    let rank = field_rank(node, "moyenne")
+    let ects = field_ects(node, "ECTS")
+    let decision_code = decisions.lookup(code) ?? ""
+    let module_links = parse_ue_module_links(node, titles)
+
+    TeachingUnit {
+        code: code.clone(),
+        title: opt_str(node, "titre") ?? (opt_str(node, "bonus_description") ?? ""),
+        number: flex_u32(node, "numero") ?? 0u32,
+        is_bonus,
+        capitalized,
+        capitalized_date: cap_date,
+        ects,
+        average: avg,
+        rank,
+        bonus: flex_f64(node, "bonus") ?? 0.0,
+        malus: flex_f64(node, "malus") ?? 0.0,
+        decision_code,
+        module_links,
+    }
+}
+
+priv fn parse_ue_module_links(
+    ue_node: std.json.DocNode,
+    titles: Map<str, str>,
+) -> Vec<UeModuleLink> {
+    let links: Vec<UeModuleLink> = []
+    if ue_node.get("ressources") is .Some(res_node) {
+        append_ue_links(mut links, res_node, .Resource, titles)
+    }
+    if ue_node.get("saes") is .Some(sae_node) {
+        append_ue_links(mut links, sae_node, .Sae, titles)
+    }
+    links
+}
+
+priv fn append_ue_links(
+    mut out: Vec<UeModuleLink>,
+    map_node: std.json.DocNode,
+    kind: ModuleKind,
+    titles: Map<str, str>,
+) {
+    if !map_node.is_object() {
+        return
+    }
+    let it = map_node.fields()
+    while it.next(map_node) is .Some(field) {
+        let code = field.key_str()
+        let entry = field.value
+        if !entry.is_object() {
+            continue
+        }
+        let title = titles.lookup(code) ?? ""
+        let avg = field_grade(entry, "moyenne")
+        out.push(UeModuleLink {
+            code,
+            title,
+            kind,
+            coefficient: flex_f64(entry, "coef") ?? 0.0,
+            average: avg,
+        })
+    }
+}
+
+priv fn parse_but_all_modules(releve: std.json.DocNode) -> Vec<ModuleSummary> {
+    let modules: Vec<ModuleSummary> = []
+    if releve.get("ressources") is .Some(res_node) {
+        append_but_modules(mut modules, res_node, .Resource)
+    }
+    if releve.get("saes") is .Some(sae_node) {
+        append_but_modules(mut modules, sae_node, .Sae)
+    }
+    modules
+}
+
+priv fn append_but_modules(
+    mut out: Vec<ModuleSummary>,
+    map_node: std.json.DocNode,
+    kind: ModuleKind,
+) {
+    if !map_node.is_object() {
+        return
+    }
+    let it = map_node.fields()
+    while it.next(map_node) is .Some(field) {
+        let code = field.key_str()
+        let node = field.value
+        if node.is_object() {
+            out.push(parse_but_module(code, node, kind))
+        }
+    }
+}
+
+priv fn parse_but_module(
+    code: str,
+    node: std.json.DocNode,
+    kind: ModuleKind,
+) -> ModuleSummary {
+    let stats = field_grade_stats(node, "moyenne")
+    let rank = field_rank(node, "moyenne")
+    ModuleSummary {
+        id: flex_str(node, "id") ?? "",
+        code: code.clone(),
+        title: opt_str(node, "titre") ?? "",
+        kind,
+        coefficient: flex_f64(node, "coef"),
+        average: stats.value,
+        rank,
+        cohort_min: stats.min,
+        cohort_average: stats.average,
+        cohort_max: stats.max,
+        evaluations: parse_but_evaluations(node),
+    }
+}
+
+priv fn parse_but_evaluations(module_node: std.json.DocNode) -> Vec<Evaluation> {
+    let out: Vec<Evaluation> = []
+    let .Some(arr) = module_node.get("evaluations") else {
+        return out
+    }
+    if !arr.is_array() {
+        return out
+    }
+    let it = arr.elems()
+    while it.next(arr) is .Some(node) {
+        if node.is_object() {
+            out.push(parse_but_evaluation(node))
+        }
+    }
+    out
+}
+
+priv fn parse_but_evaluation(node: std.json.DocNode) -> Evaluation {
+    let stats = match node.get("note") {
+        .Some(n) => parse_grade_stats(n)
+        .None => empty_grade_stats()
+    }
+    Evaluation {
+        id: flex_str(node, "id") ?? "",
+        title: opt_str(node, "description") ?? "",
+        score: stats.value,
+        raw_score: stats.raw_value,
+        max_score: flex_f64(node, "note_max") ?? 20.0,
+        coefficient: flex_f64(node, "coef") ?? 0.0,
+        cohort_min: stats.min,
+        cohort_average: stats.average,
+        cohort_max: stats.max,
+        date_iso: opt_str(node, "date") ?? "",
+        ue_weights: parse_ue_weights(node),
+    }
+}
+
+priv fn parse_ue_weights(eval_node: std.json.DocNode) -> Vec<UeWeight> {
+    let out: Vec<UeWeight> = []
+    let .Some(poids) = eval_node.get("poids") else {
+        return out
+    }
+    if !poids.is_object() {
+        return out
+    }
+    let it = poids.fields()
+    while it.next(poids) is .Some(field) {
+        if parse_grade_node(field.value) is .Some(weight) {
+            out.push(UeWeight { ue_code: field.key_str(), weight })
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Classic / DUT bulletin (`ue` array -> `module` array -> `evaluation` array)
+// ---------------------------------------------------------------------------
+
+priv fn parse_dut_bulletin(
+    fallback_semester_id: str,
+    releve: std.json.DocNode,
+) -> Bulletin {
+    let units: Vec<TeachingUnit> = []
+    let modules: Vec<ModuleSummary> = []
+    if releve.get("ue") is .Some(ue_arr) && ue_arr.is_array() {
+        parse_dut_ues(ue_arr, mut units, mut modules)
+    }
+    let overall_grade = field_grade_stats(releve, "note")
+    let rank = field_rank(releve, "rang")
+    Bulletin {
+        format: .Dut,
+        published: true,
+        unpublished_message: "",
+        semester_id: flex_str(releve, "formsemestre_id") ?? fallback_semester_id.clone(),
+        semester_number: flex_u32(releve, "semestre_id") ?? 0u32,
+        formation_title: opt_str(releve, "titre") ?? "",
+        groups: parse_dut_groups(releve),
+        enrollment_date: opt_str(releve, "date") ?? "",
+        student: parse_student_profile(releve),
+        overall_grade,
+        rank,
+        ects: EctsProgress { acquired: 0.0, total: 0.0 },
+        decision: Decision { code: "", situation: opt_str(releve, "situation") ?? "" },
+        badges: parse_badges_array(releve),
+        appreciations: parse_appreciations(releve),
+        units,
+        modules,
+    }
+}
+
+priv fn parse_dut_ues(
+    ue_arr: std.json.DocNode,
+    mut units: Vec<TeachingUnit>,
+    mut modules: Vec<ModuleSummary>,
+) {
+    let idx: u32 = 1
+    let it = ue_arr.elems()
+    while it.next(ue_arr) is .Some(ue_node) {
+        if !ue_node.is_object() {
+            continue
+        }
+        let links: Vec<UeModuleLink> = []
+        if ue_node.get("module") is .Some(mod_arr) && mod_arr.is_array() {
+            parse_dut_modules(mod_arr, mut links, mut modules)
+        }
+        let avg = field_grade(ue_node, "note")
+        units.push(TeachingUnit {
+            code: opt_str(ue_node, "acronyme") ?? "",
+            title: opt_str(ue_node, "titre") ?? "",
+            number: idx,
+            is_bonus: false,
+            capitalized: false,
+            capitalized_date: "",
+            ects: EctsProgress { acquired: 0.0, total: flex_f64(ue_node, "ects") ?? 0.0 },
+            average: avg,
+            rank: .None,
+            bonus: 0.0,
+            malus: 0.0,
+            decision_code: "",
+            module_links: links,
+        })
+        idx += 1
+    }
+}
+
+priv fn parse_dut_modules(
+    mod_arr: std.json.DocNode,
+    mut links: Vec<UeModuleLink>,
+    mut modules: Vec<ModuleSummary>,
+) {
+    let it = mod_arr.elems()
+    while it.next(mod_arr) is .Some(mod_node) {
+        if mod_node.is_object() {
+            append_dut_module(mod_node, mut links, mut modules)
+        }
+    }
+}
+
+priv fn append_dut_module(
+    mod_node: std.json.DocNode,
+    mut links: Vec<UeModuleLink>,
+    mut modules: Vec<ModuleSummary>,
+) {
+    let code = opt_str(mod_node, "code") ?? ""
+    let title = opt_str(mod_node, "titre") ?? ""
+    let coef = flex_f64(mod_node, "coefficient") ?? 0.0
+    let stats = field_grade_stats(mod_node, "note")
+    links.push(UeModuleLink {
+        code: code.clone(),
+        title: title.clone(),
+        kind: .Classic,
+        coefficient: coef,
+        average: stats.value,
+    })
+    modules.push(ModuleSummary {
+        id: flex_str(mod_node, "id") ?? "",
+        code,
+        title,
+        kind: .Classic,
+        coefficient: .Some(coef),
+        average: stats.value,
+        rank: field_rank(mod_node, "rang"),
+        cohort_min: stats.min,
+        cohort_average: stats.average,
+        cohort_max: stats.max,
+        evaluations: parse_dut_evaluations(mod_node),
+    })
+}
+
+priv fn parse_dut_evaluations(mod_node: std.json.DocNode) -> Vec<Evaluation> {
+    let out: Vec<Evaluation> = []
+    let .Some(arr) = mod_node.get("evaluation") else {
+        return out
+    }
+    if !arr.is_array() {
+        return out
+    }
+    let it = arr.elems()
+    while it.next(arr) is .Some(node) {
+        if !node.is_object() {
+            continue
+        }
+        let raw_score = flex_str(node, "note") ?? ""
+        out.push(Evaluation {
+            id: flex_str(node, "id") ?? "",
+            title: (opt_str(node, "description") ?? "").replace("&apos;", "'"),
+            score: flex_f64(node, "note"),
+            raw_score,
+            max_score: 20.0,
+            coefficient: flex_f64(node, "coefficient") ?? 0.0,
+            cohort_min: .None,
+            cohort_average: .None,
+            cohort_max: .None,
+            date_iso: opt_str(node, "date") ?? "",
+            ue_weights: [],
+        })
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Shared metadata & unpublished helpers
+// ---------------------------------------------------------------------------
+
+priv fn build_unpublished_bulletin(
+    fallback_semester_id: str,
+    releve: std.json.DocNode,
+) -> Bulletin {
+    Bulletin {
+        format: .Unpublished,
+        published: false,
+        unpublished_message: opt_str(releve, "message") ?? "",
+        semester_id: flex_str(releve, "formsemestre_id") ?? fallback_semester_id.clone(),
+        semester_number: 0,
+        formation_title: "",
+        groups: [],
+        enrollment_date: "",
+        student: parse_student_profile(releve),
+        overall_grade: empty_grade_stats(),
+        rank: .None,
+        ects: EctsProgress { acquired: 0.0, total: 0.0 },
+        decision: Decision { code: "", situation: "" },
+        badges: [],
+        appreciations: [],
+        units: [],
+        modules: [],
+    }
+}
+
+priv fn parse_student_profile(releve: std.json.DocNode) -> StudentProfile {
+    let .Some(etud) = releve.get("etudiant") else {
+        return StudentProfile {
+            civility: "",
+            last_name: "",
+            first_name: "",
+            nip: "",
+            ine: "",
+            birth_date: "",
+            department: "",
+        }
+    }
+    let dept = opt_str(etud, "dept_acronym") ?? extract_dept_from_photo_url(opt_str(etud, "photo_url") ?? "")
+    StudentProfile {
+        civility: opt_str(etud, "civilite") ?? (opt_str(etud, "sexe") ?? ""),
+        last_name: opt_str(etud, "nom") ?? "",
+        first_name: opt_str(etud, "prenom") ?? "",
+        nip: flex_str(etud, "code_nip") ?? "",
+        ine: flex_str(etud, "code_ine") ?? "",
+        birth_date: opt_str(etud, "date_naissance") ?? "",
+        department: dept,
+    }
+}
+
+priv fn extract_dept_from_photo_url(photo_url: str) -> str {
+    let parts = photo_url.split("/")
+    if parts.len() > 2 { parts[2].clone() } else { "" }
+}
+
+priv fn resolve_but_semester_id(fallback: str, releve: std.json.DocNode) -> str {
+    if flex_str(releve, "formsemestre_id") is .Some(id) && !id.is_empty() {
+        return id
+    }
+    if releve.get("semestre") is .Some(s) {
+        if flex_str(s, "formsemestre_id") is .Some(id) && !id.is_empty() {
+            return id
+        }
+    }
+    fallback.clone()
+}
+
+priv fn parse_formation_title(releve: std.json.DocNode) -> str {
+    if releve.get("formation") is .Some(f) && f.is_object() {
+        return opt_str(f, "titre") ?? ""
+    }
+    ""
+}
+
+priv fn parse_but_groups(releve: std.json.DocNode) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(sem) = releve.get("semestre") else { return out }
+    let .Some(arr) = sem.get("groupes") else { return out }
+    collect_group_names(arr, mut out)
+    out
+}
+
+priv fn parse_dut_groups(releve: std.json.DocNode) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(arr) = releve.get("rang_group") else { return out }
+    collect_group_names(arr, mut out)
+    out
+}
+
+priv fn collect_group_names(arr: std.json.DocNode, mut out: Vec<str>) {
+    if !arr.is_array() {
+        return
+    }
+    let it = arr.elems()
+    while it.next(arr) is .Some(node) {
+        if opt_str(node, "group_name") is .Some(name) && !name.is_empty() {
+            out.push(name)
+        }
+    }
+}
+
+priv fn parse_but_decision(releve: std.json.DocNode) -> Decision {
+    let .Some(sem) = releve.get("semestre") else {
+        return Decision { code: "", situation: "" }
+    }
+    let code = match sem.get("decision_annee") {
+        .Some(da) => opt_str(da, "code") ?? ""
+        .None => ""
+    }
+    Decision { code, situation: opt_str(sem, "situation") ?? "" }
+}
+
+priv fn parse_ue_decision_map(sem: std.json.DocNode) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    let .Some(arr) = sem.get("decision_ue") else { return out }
+    if !arr.is_array() { return out }
+    let it = arr.elems()
+    while it.next(arr) is .Some(node) {
+        if opt_str(node, "acronyme") is .Some(code) && opt_str(node, "code") is .Some(val) {
+            out.insert(move code, move val)
+        }
+    }
+    out
+}
+
+priv fn parse_but_badges(releve: std.json.DocNode) -> Vec<Badge> {
+    let .Some(sem) = releve.get("semestre") else { return [] }
+    parse_badges_array(sem)
+}
+
+priv fn parse_badges_array(parent: std.json.DocNode) -> Vec<Badge> {
+    let out: Vec<Badge> = []
+    let .Some(arr) = parent.get("badges") else { return out }
+    if !arr.is_array() { return out }
+    let it = arr.elems()
+    while it.next(arr) is .Some(wrapper) {
+        let badge = wrapper.get("badge") ?? wrapper
+        if opt_str(badge, "name") is .Some(name) && !name.is_empty() {
+            out.push(Badge { name, description: opt_str(badge, "description") ?? "" })
+        }
+    }
+    out
+}
+
+priv fn parse_appreciations(releve: std.json.DocNode) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(arr) = releve.get("appreciation") else { return out }
+    if !arr.is_array() { return out }
+    let it = arr.elems()
+    while it.next(arr) is .Some(node) {
+        if opt_str(node, "comment") is .Some(comment) && !comment.is_empty() {
+            out.push(comment)
+        }
+    }
+    out
+}
+
+priv fn build_module_title_map(releve: std.json.DocNode) -> Map<str, str> {
+    let titles: Map<str, str> = Map.new()
+    if releve.get("ressources") is .Some(r) {
+        collect_module_titles(r, mut titles)
+    }
+    if releve.get("saes") is .Some(s) {
+        collect_module_titles(s, mut titles)
+    }
+    titles
+}
+
+priv fn collect_module_titles(map_node: std.json.DocNode, mut out: Map<str, str>) {
+    if !map_node.is_object() { return }
+    let it = map_node.fields()
+    while it.next(map_node) is .Some(field) {
+        if opt_str(field.value, "titre") is .Some(titre) {
+            out.insert(field.key_str(), move titre)
+        }
+    }
+}
+
+priv fn compare_u32(a: u32, b: u32) -> Ordering {
+    if a < b {
+        .Less
+    } else if a > b {
+        .Greater
+    } else {
+        .Equal
+    }
+}

@@ -2,13 +2,13 @@
 
 # Contributing to Hemo
 
-Thank you for exploring Hemo. Because this is an experimental Blood monorepo focused on clean algebraic effects and module isolation, every contribution follows strict hygiene and security rules.
+Thank you for contributing to Hemo. Every contribution aims for full university API coverage in clean, modular **100% Blood** while preserving strict repository hygiene.
 
-## 1. Security & Synthetic Data Policy
+## 1. Privacy & Credential Hygiene
 
-- **Zero real student data:** Never commit real names, student IDs, real grades, real absence records, real course tokens, or real university hostnames in code, fixtures, tests, or issue logs.
-- **Zero real credentials or TLS traffic:** Blood's crypto and TLS packages are pre-alpha and unaudited. Keep `caps: []` on all library packages (`hemo-core`, `hemo-scodoc`, `hemo-moodle`) and never add `.Net` or real credentials to `hemo-cli`.
-- All fixtures under `fixtures/` must use obviously synthetic identifiers (e.g., `student-demo-01`, `example.test`, `mock.local`).
+- **Keep secrets out of Git:** Never commit personal usernames, passwords, session cookies, Moodle tokens, or real student grade/absence records in source code, fixtures, tests, or issue descriptions.
+- **Runtime-only credentials:** Live requests read credentials strictly from environment variables (`HEMO_MOODLE_TOKEN`, `HEMO_CAS_USER`, `HEMO_CAS_PASS`) at runtime.
+- **Anonymized test fixtures:** All fixtures under `fixtures/` must use synthetic identifiers (`student-demo-01`, `moodle.mock.local`, `example.test`).
 
 ## 2. Branch Naming
 
@@ -31,24 +31,24 @@ All commit messages **must** be written in English using [Conventional Commits](
 ```
 
 Allowed types: `feat`, `fix`, `docs`, `refactor`, `test`, `ci`, `build`, `style`, `chore`.
-Common scopes: `core`, `scodoc`, `moodle`, `cli`, `fixtures`, `site`.
+Common scopes: `core`, `scodoc`, `moodle`, `live`, `cli`, `fixtures`, `site`.
 
-Keep commits small and atomic — one logical concern per commit. Never bundle unrelated changes across multiple modules in a single commit.
+Keep commits small and atomic — one logical concern per commit.
 
 ## 4. Pull Request Discipline
 
-- **Small, focused PRs:** Target one bug fix, one feature slice, or one service module per PR.
-- **No external script bloat:** All packages, mocks, tests, and tooling must stay **100% Blood** (no Node, Python, or shell helper scripts outside minimal GitHub Actions steps). `site/` remains pure static HTML/CSS with zero JavaScript frameworks.
+- **Small, focused PRs:** Target one bug fix, one endpoint/feature slice, or one service module per PR.
+- **100% Blood codebase:** All packages, live transports, mocks, tests, and internal tooling stay in Blood (no Node, Python, or shell helper scripts outside minimal GitHub Actions steps). `site/` remains pure static HTML/CSS with zero JavaScript frameworks.
 - **Synced i18n:**
-  - Every new error, log message, or CLI text must use a `hemo.core.MessageKey` with translations in both `i18n_en.blood` and `i18n_fr.blood`.
+  - Every new error, log message, or CLI string must use a `hemo.core.MessageKey` with translations in both `i18n_en.blood` and `i18n_fr.blood`.
   - Updates to `README.md` or `CONTRIBUTING.md` must keep `README.fr.md` and `CONTRIBUTING.fr.md` in sync.
 
 ## 5. Code Readability & Module Isolation
 
-- **Strict boundaries:** `hemo-core` must remain 100% service-agnostic (never mention ScoDoc, Moodle, or any specific university system inside `packages/hemo-core/`). University service modules may depend **only** on `hemo-core`, never on one another.
+- **Strict boundaries:** `hemo-core` must remain 100% service-agnostic (never mention ScoDoc, Moodle, or any specific university system inside `packages/hemo-core/`). Service packages (`hemo-scodoc`, `hemo-moodle`, etc.) keep `caps: []` and depend only on `hemo-core`. Live HTTPS/TLS/CAS transport belongs in `hemo-live`.
 - **Pure parsers, effectful clients:** Keep wire JSON normalization pure (`parse.blood`, zero `needs`) and isolate side effects in `client.blood` behind `hemo.core` services.
-- **Readable files:** Favor small focused files, shallow nesting, explicit visibility (`pub` / `priv`), explicit types where helpful, and concise `///` doc comments explaining *why* rather than restating code.
-- **Lexicon compliance:** `blood-lint.json` enables `{"lexicon": true}`. Every PR must pass with zero lint findings.
+- **Readable files:** Favor small focused files, shallow nesting, explicit visibility (`pub` / `priv`), and concise `///` doc comments explaining *why* rather than restating code.
+- **Lexicon compliance:** `blood-lint.json` enables `{"lexicon": true}`. Every PR must pass `blood lint` cleanly.
 
 ## 6. Verification Checklist Before Opening a PR
 

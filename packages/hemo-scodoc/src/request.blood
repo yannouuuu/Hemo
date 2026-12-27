@@ -1,0 +1,163 @@
+/// Instance-agnostic request and URL builder for ScoDoc_Notes / Passerelle
+/// (`services/data.php?q=...`) and dynamic SSO redirect URL resolution.
+namespace hemo.scodoc
+
+/// Single query parameter pair appended after `q=<action>`.
+@derive(Eq, Show)
+pub struct QueryParam {
+    pub key: str
+    pub value: str
+}
+
+/// Composable builder for Passerelle `services/data.php?q=...` endpoints.
+@derive(Eq, Show)
+pub struct QueryBuilder {
+    priv action: str
+    priv params: Vec<QueryParam>
+}
+
+/// Starts a Passerelle query targeting `action` (e.g. `semestresEtudiant`).
+pub fn QueryBuilder.new(action: str) -> QueryBuilder {
+    QueryBuilder { action: action.clone(), params: [] }
+}
+
+/// Appends a query parameter when `value` is non-empty.
+pub fn QueryBuilder.param(move qb: QueryBuilder, key: str, value: str) -> QueryBuilder {
+    if !value.is_empty() {
+        qb.params.push(QueryParam { key: key.clone(), value: value.clone() })
+    }
+    qb
+}
+
+/// Encodes the query string with UTF-8 RFC 3986 percent-encoding.
+pub fn QueryBuilder.build_query(qb: QueryBuilder) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("q=")
+    out.push_str(percent_encode(qb.action))
+    for p in qb.params {
+        out.push_byte('&')
+        out.push_str(percent_encode(p.key))
+        out.push_byte('=')
+        out.push_str(percent_encode(p.value))
+    }
+    out.to_str() ?? ""
+}
+
+/// Builds the full Passerelle data endpoint URL for `config`.
+pub fn QueryBuilder.build_url(qb: QueryBuilder, config: Config) -> str {
+    let base = strip_trailing_slash(config.base_url)
+    let endpoint = strip_leading_slash(config.data_endpoint)
+    let query = qb.build_query()
+    "${base}/${endpoint}?${query}"
+}
+
+/// Endpoint URL for initial portal bootstrap (`dataPremiereConnexion`).
+pub fn first_connection_url(config: Config) -> str {
+    QueryBuilder.new("dataPremièreConnexion").build_url(config)
+}
+
+/// Endpoint URL for listing a student's semesters (`semestresEtudiant`).
+pub fn semesters_url(config: Config) -> str {
+    QueryBuilder.new("semestresEtudiant")
+        .param("etudiant", config.student_nip)
+        .build_url(config)
+}
+
+/// Endpoint URL for fetching a semester bulletin and absences (`releveEtudiant`).
+pub fn bulletin_url(config: Config, semester_id: str) -> str {
+    QueryBuilder.new("relevéEtudiant")
+        .param("semestre", semester_id)
+        .param("etudiant", config.student_nip)
+        .build_url(config)
+}
+
+/// Endpoint URL for a department's custom banner message (`getReportPageMessage`).
+pub fn department_message_url(config: Config, department: str) -> str {
+    QueryBuilder.new("getReportPageMessage")
+        .param("dep", department)
+        .build_url(config)
+}
+
+/// Endpoint URL for semester-wide cohort histograms (`histosSemestre`).
+pub fn semester_histograms_url(config: Config, semester_id: str) -> str {
+    QueryBuilder.new("histosSemestre")
+        .param("semestre", semester_id)
+        .param("etudiant", config.student_nip)
+        .build_url(config)
+}
+
+/// Endpoint URL for single-evaluation cohort grade distribution (`listeNotes`).
+pub fn evaluation_grades_url(config: Config, eval_id: str) -> str {
+    QueryBuilder.new("listeNotes")
+        .param("eval", eval_id)
+        .build_url(config)
+}
+
+/// Resolves the `redirect` path returned by an unauthenticated Passerelle probe
+/// (e.g. `/services/doAuth.php` or an absolute URL) into a ready-to-visit SSO
+/// initiation URL carrying `?href=<base_url>/`.
+pub fn resolve_auth_redirect_url(base_url: str, redirect_target: str) -> str {
+    let root = strip_trailing_slash(base_url)
+    let target = if redirect_target.starts_with("http://") || redirect_target.starts_with("https://") {
+        redirect_target.clone()
+    } else if redirect_target.starts_with("/") {
+        "${root}${redirect_target}"
+    } else {
+        "${root}/${redirect_target}"
+    }
+    let return_href = percent_encode("${root}/")
+    let sep = if target.contains("?") { "&" } else { "?" }
+    "${target}${sep}href=${return_href}"
+}
+
+/// Percent-encodes UTF-8 bytes according to RFC 3986 unreserved characters.
+pub fn percent_encode(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if is_unreserved_byte(b) {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex_upper((b >> 4) & 0x0f))
+            out.push_byte(hex_upper(b & 0x0f))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn is_unreserved_byte(b: u8) -> bool {
+    (b >= 'A' && b <= 'Z')
+        || (b >= 'a' && b <= 'z')
+        || (b >= '0' && b <= '9')
+        || b == '-'
+        || b == '_'
+        || b == '.'
+        || b == '~'
+}
+
+priv fn hex_upper(nibble: u8) -> u8 {
+    if nibble < 10 {
+        '0' + nibble
+    } else {
+        'A' + (nibble - 10)
+    }
+}
+
+priv fn strip_trailing_slash(url: str) -> str {
+    if url.ends_with("/") && url.len() > 1 {
+        let trimmed: view str = url[0..(url.len() - 1)]
+        trimmed.to_owned()
+    } else {
+        url.clone()
+    }
+}
+
+priv fn strip_leading_slash(path: str) -> str {
+    if path.starts_with("/") && path.len() > 1 {
+        let trimmed: view str = path[1..path.len()]
+        trimmed.to_owned()
+    } else {
+        path.clone()
+    }
+}

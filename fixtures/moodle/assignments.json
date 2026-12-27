@@ -9,20 +9,29 @@
           "name": "TP1 — Normalisation de payloads JSON",
           "duedate": 1761519600,
           "grade": 20.0,
-          "submission_status": "graded"
+          "submission_status": "graded",
+          "late": false
         },
         {
           "id": 5002,
           "name": "TP2 — Client API modulaire",
           "duedate": 1764543600,
           "grade": 20.0,
-          "submission_status": "submitted"
+          "submission_status": "submitted",
+          "late": true
         },
         {
           "id": 5003,
           "name": "Projet libre — Documentation OpenAPI",
           "duedate": 0,
           "grade": 10.0,
+          "submission_status": "new"
+        },
+        {
+          "id": 5004,
+          "name": "TP3 — Cache TTL & reprise sur erreur",
+          "duedate": 1764900000,
+          "grade": 20.0,
           "submission_status": "draft"
         }
       ]

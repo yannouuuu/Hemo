@@ -1,7 +1,99 @@
-/// Ergonomic domain types hiding Moodle's legacy REST webservice schema
+/// Normalized domain types hiding Moodle's legacy REST webservice schema
 /// (`wsfunction`, numeric booleans, nested section/module envelopes, and
 /// HTTP-200 JSON exceptions).
 namespace hemo.moodle
+
+/// Public unauthenticated Moodle instance capabilities returned by
+/// `tool_mobile_get_public_config` (works on any Moodle server without auth).
+@derive(Eq, Show, std.Json)
+pub struct PublicConfig {
+    pub site_name: str
+    pub wwwroot: str
+    pub lang: str
+    pub enable_webservices: bool
+    pub enable_mobile_webservice: bool
+    pub cas_login_url: Option<str> = .None
+}
+
+/// Transport protocol used by `hemo.moodle` client operations.
+/// - `Rest`: standard `webservice/rest/server.php?wsfunction=...` (wstoken)
+/// - `Ajax`: authenticated web session `lib/ajax/service.php?sesskey=...` (CAS cookie)
+@derive(Copy, Eq, Show, std.Json)
+pub enum TransportMode {
+    Rest
+    Ajax
+}
+
+/// Basic authenticated profile and Moodle instance metadata from
+/// `core_webservice_get_site_info`.
+@derive(Eq, Show, std.Json)
+pub struct MoodleUser {
+    pub id: u64
+    pub username: str
+    pub full_name: str
+    pub site_name: str
+    pub site_url: str
+    pub lang: str
+    pub moodle_release: str
+}
+
+/// Normalized Moodle course enrollment entry.
+@derive(Eq, Show, std.Json)
+pub struct Course {
+    pub id: u64
+    pub short_name: str
+    pub full_name: str
+    pub category: str = ""
+    pub summary: str = ""
+    pub start_timestamp: Option<u64> = .None
+    pub end_timestamp: Option<u64> = .None
+    pub progress_percent: Option<u8> = .None
+    pub visible: bool = true
+}
+
+/// Kind of activity or resource inside a Moodle `CourseSection`.
+@derive(Copy, Eq, Show, std.Json)
+pub enum ModuleKind {
+    Resource
+    Url
+    Folder
+    Assignment
+    Quiz
+    Forum
+    Other
+}
+
+/// Downloadable file or link attachment inside a `ModuleItem`.
+@derive(Eq, Show, std.Json)
+pub struct FileAttachment {
+    pub name: str
+    pub mime_type: str = "application/octet-stream"
+    pub size_bytes: u64 = 0
+    pub path: str = "/"
+    pub url: Option<str> = .None
+}
+
+/// Single normalized course module (resource, URL, folder, assignment, quiz, etc.).
+@derive(Eq, Show, std.Json)
+pub struct ModuleItem {
+    pub id: u64
+    pub name: str
+    pub kind: ModuleKind
+    pub url: Option<str> = .None
+    pub visible: bool = true
+    pub files: Vec<FileAttachment> = []
+}
+
+/// Structured course section containing ordered `ModuleItem` entries.
+@derive(Eq, Show, std.Json)
+pub struct CourseSection {
+    pub id: u64
+    pub position: u32 = 0
+    pub name: str
+    pub summary: str = ""
+    pub visible: bool = true
+    pub items: Vec<ModuleItem> = []
+}
 
 /// Submission workflow state for a Moodle assignment.
 @derive(Copy, Eq, Show, std.Json)
@@ -12,37 +104,16 @@ pub enum SubmissionState {
     Graded
 }
 
-/// Normalized Moodle course enrollment entry.
-@derive(Eq, Show, std.Json)
-pub struct Course {
-    pub id: u64
-    pub short_name: str
-    pub full_name: str
-    pub category: str
-    pub progress_percent: Option<u8>
-    pub visible: bool
-}
-
 /// Flattened assignment associated with a Moodle course.
 @derive(Eq, Show, std.Json)
 pub struct Assignment {
     pub id: u64
     pub course_id: u64
     pub name: str
-    pub due_timestamp: Option<u64>
-    pub max_grade: f64
-    pub state: SubmissionState
-}
-
-/// Flattened downloadable resource extracted from Moodle's nested
-/// `sections -> modules -> contents` hierarchy.
-@derive(Eq, Show, std.Json)
-pub struct CourseFile {
-    pub name: str
-    pub section_name: str
-    pub mime_type: str
-    pub size_bytes: u64
-    pub path: str
+    pub due_timestamp: Option<u64> = .None
+    pub max_grade: f64 = 20.0
+    pub state: SubmissionState = .NotSubmitted
+    pub is_late: bool = false
 }
 
 /// Normalized course forum announcement discussion.
@@ -56,10 +127,22 @@ pub struct Announcement {
     pub excerpt: str
 }
 
+/// Flattened file view retained for compatibility with flat file listings.
+@derive(Eq, Show, std.Json)
+pub struct CourseFile {
+    pub name: str
+    pub section_name: str
+    pub mime_type: str
+    pub size_bytes: u64
+    pub path: str
+}
+
 /// Long-lived Moodle endpoint and caching configuration.
 @derive(Eq, Show)
 pub struct Config {
     pub base_url: str
     pub service_id: str = "moodle"
     pub cache_ttl_ms: u64 = 300_000
+    pub transport: TransportMode = .Rest
+    pub sesskey: str = ""
 }

@@ -7,6 +7,7 @@ priv fn translate_fr(key: MessageKey) -> str {
         .ErrorHttpStatus => "Le service distant a renvoyé un code d'erreur"
         .ErrorAuthRequired => "Une session d'authentification est requise"
         .ErrorAuthExpired => "La session d'authentification a expiré"
+        .ErrorAccessDenied => "Accès refusé par le service distant"
         .ErrorCasRejected => "La validation du ticket CAS a été refusée"
         .ErrorParseFailed => "Impossible de normaliser la réponse distante"
         .ErrorFixtureLoad => "Impossible de charger le fichier de fixture synthétique"
@@ -26,11 +27,12 @@ priv fn translate_fr(key: MessageKey) -> str {
         .LogServiceFetch => "Récupération d'une ressource de service universitaire"
         .LogServiceParsed => "Réponse du service universitaire normalisée"
 
-        .CliBanner => "hemo — boîte à outils API universitaire modulaire pilotée par effets"
-        .CliExperimentalWarning => "Projet expérimental utilisant uniquement des handlers simulés. Ne pas utiliser avec de vrais identifiants ni en production."
+        .CliBanner => "hemo — boîte à outils API universitaire modulaire pilotée par effets (100 % Blood)"
+        .CliExperimentalWarning => "Écrit 100 % en Blood avec couches d'effets HTTPS/CAS en direct et mocks hors-ligne."
         .CliUsageHeader => "Utilisation : hemo <commande> [options]"
         .CliUsageCommands => "Commandes"
-        .CliUsageFlags => "Options : --lang <en|fr>  --fixtures <dir>  --logs  --compact  -h/--help"
-        .CliDemoComplete => "Démo simulée terminée sans aucun appel réseau réel"
+        .CliUsageFlags => "Options : --live  --url <url_base>  --lang <en|fr>  --fixtures <dir>  --logs  --compact  -h/--help"
+        .CliDemoComplete => "Démo simulée terminée"
+        .CliLiveComplete => "Requête HTTPS Blood en direct terminée"
     }
 }

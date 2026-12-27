@@ -1,21 +1,41 @@
-/// Normalized strict domain types for Scodoc_Notes (semesters, UEs, resources,
-/// SAÉs, grades, ranks, and absences). Keeps upstream French/legacy wire quirks
-/// isolated in `parse.blood`.
+/// Normalized strict domain types for ScoDoc_Notes / Passerelle instances
+/// (BUT and DUT bulletins, UEs, resources, SAEs, evaluations, ranks, ECTS,
+/// cohort histograms, and absences). Upstream French/PHP wire quirks stay
+/// isolated in the parser modules.
 namespace hemo.scodoc
 
-/// Distinguishes BUT Resources (`R*`) from SAÉs (`SAE*`) inside a teaching unit.
+/// Bulletin wire layout served by ScoDoc_Notes / Passerelle.
+@derive(Copy, Eq, Show, std.Json)
+pub enum BulletinFormat {
+    But
+    Dut
+    Unpublished
+}
+
+/// Distinguishes BUT Resources (`R*`), BUT SAEs (`SAE*`), and classic modules.
 @derive(Copy, Eq, Show, std.Json)
 pub enum ModuleKind {
     Resource
     Sae
+    Classic
 }
 
-/// Attendance classification for a single absence record.
+/// Attendance classification for a single absence or lateness entry.
 @derive(Copy, Eq, Show, std.Json)
 pub enum AbsenceStatus {
     Justified
     Unjustified
     Delayed
+}
+
+/// Role level returned by Passerelle's `auth.statut` / `config.statut`.
+@derive(Copy, Eq, Show, std.Json)
+pub enum AuthRole {
+    Unknown
+    Student
+    Staff
+    Admin
+    SuperAdmin
 }
 
 /// Student rank within a cohort (1-based `position` out of `total`).
@@ -25,85 +45,246 @@ pub struct Rank {
     pub total: u32
 }
 
-/// Single graded or pending evaluation attached to a Resource or SAÉ.
+/// Grade summary with optional cohort distribution bounds (`min` / `avg` / `max`).
+@derive(Eq, Show, std.Json)
+pub struct GradeStats {
+    pub value: Option<f64>
+    pub raw_value: str
+    pub min: Option<f64>
+    pub average: Option<f64>
+    pub max: Option<f64>
+}
+
+/// Credit progress (`acquired` out of `total`) for a semester or Teaching Unit.
+@derive(Copy, Eq, Show, std.Json)
+pub struct EctsProgress {
+    pub acquired: f64
+    pub total: f64
+}
+
+/// Per-UE contribution weight attached to a BUT evaluation (`poids`).
+@derive(Eq, Show, std.Json)
+pub struct UeWeight {
+    pub ue_code: str
+    pub weight: f64
+}
+
+/// Single graded or pending evaluation attached to a Resource, SAE, or module.
 @derive(Eq, Show, std.Json)
 pub struct Evaluation {
     pub id: str
     pub title: str
     pub score: Option<f64>
+    pub raw_score: str
     pub max_score: f64
-    pub weight: f64
+    pub coefficient: f64
+    pub cohort_min: Option<f64>
     pub cohort_average: Option<f64>
+    pub cohort_max: Option<f64>
     pub date_iso: str
+    pub ue_weights: Vec<UeWeight>
 }
 
-/// Normalized Resource or SAÉ belonging to a Teaching Unit (UE).
+/// Reference linking a Resource or SAE to a Teaching Unit with its UE weight.
 @derive(Eq, Show, std.Json)
-pub struct ModuleSummary {
+pub struct UeModuleLink {
     pub code: str
     pub title: str
     pub kind: ModuleKind
+    pub coefficient: f64
     pub average: Option<f64>
+}
+
+/// Normalized Resource, SAE, or classic module with all evaluations.
+@derive(Eq, Show, std.Json)
+pub struct ModuleSummary {
+    pub id: str
+    pub code: str
+    pub title: str
+    pub kind: ModuleKind
+    pub coefficient: Option<f64>
+    pub average: Option<f64>
+    pub rank: Option<Rank>
+    pub cohort_min: Option<f64>
+    pub cohort_average: Option<f64>
+    pub cohort_max: Option<f64>
     pub evaluations: Vec<Evaluation>
 }
 
-/// Normalized Teaching Unit (Unité d'Enseignement / UE) in a semester bulletin.
+/// Normalized Teaching Unit (Unite d'Enseignement / UE) in a semester bulletin.
 @derive(Eq, Show, std.Json)
 pub struct TeachingUnit {
     pub code: str
     pub title: str
-    pub ects: f64
+    pub number: u32
+    pub is_bonus: bool
+    pub capitalized: bool
+    pub capitalized_date: str
+    pub ects: EctsProgress
     pub average: Option<f64>
     pub rank: Option<Rank>
-    pub modules: Vec<ModuleSummary>
+    pub bonus: f64
+    pub malus: f64
+    pub decision_code: str
+    pub module_links: Vec<UeModuleLink>
+}
+
+/// Normalized student identity fields present on a ScoDoc bulletin.
+@derive(Eq, Show, std.Json)
+pub struct StudentProfile {
+    pub civility: str
+    pub last_name: str
+    pub first_name: str
+    pub nip: str
+    pub ine: str
+    pub birth_date: str
+    pub department: str
+}
+
+/// Feature flags and identity metadata published by a Passerelle instance.
+@derive(Eq, Show, std.Json)
+pub struct InstanceConfig {
+    pub passerelle_version: str
+    pub display_name: str
+    pub role: AuthRole
+    pub absences_enabled: bool
+    pub justifications_enabled: bool
+    pub pdf_enabled: bool
+    pub histograms_enabled: bool
 }
 
 /// Overview entry returned when listing available semesters.
 @derive(Eq, Show, std.Json)
 pub struct SemesterSummary {
     pub id: str
-    pub label: str
+    pub semester_number: u32
+    pub title: str
     pub academic_year: str
-    pub average: Option<f64>
-    pub rank: Option<Rank>
 }
 
-/// Complete normalized grade report (relevé de notes) for one semester.
+/// Academic jury decision and narrative status for a semester.
+@derive(Eq, Show, std.Json)
+pub struct Decision {
+    pub code: str
+    pub situation: str
+}
+
+/// Student badge displayed on a ScoDoc bulletin.
+@derive(Eq, Show, std.Json)
+pub struct Badge {
+    pub name: str
+    pub description: str
+}
+
+/// Complete normalized grade report (releve de notes) for one semester.
 @derive(Eq, Show, std.Json)
 pub struct Bulletin {
+    pub format: BulletinFormat
+    pub published: bool
+    pub unpublished_message: str
     pub semester_id: str
-    pub semester_label: str
-    pub student_alias: str
-    pub overall_average: Option<f64>
+    pub semester_number: u32
+    pub formation_title: str
+    pub groups: Vec<str>
+    pub enrollment_date: str
+    pub student: StudentProfile
+    pub overall_grade: GradeStats
     pub rank: Option<Rank>
+    pub ects: EctsProgress
+    pub decision: Decision
+    pub badges: Vec<Badge>
+    pub appreciations: Vec<str>
     pub units: Vec<TeachingUnit>
+    pub modules: Vec<ModuleSummary>
 }
 
-/// Single normalized absence or delay entry.
+/// Single normalized absence or delay entry from Passerelle's date map.
 @derive(Eq, Show, std.Json)
 pub struct Absence {
-    pub id: str
     pub date_iso: str
-    pub start_time: str
-    pub end_time: str
+    pub end_date_iso: str
+    pub start_hour: f64
+    pub end_hour: f64
     pub duration_minutes: u32
-    pub module_code: str
+    pub module_label: str
+    pub teacher: str
     pub status: AbsenceStatus
 }
 
-/// Aggregated absence summary for a semester.
+/// Aggregated attendance totals combining computed minutes and official metrics.
+@derive(Eq, Show, std.Json)
+pub struct AbsenceTotals {
+    pub metric: str
+    pub justified_minutes: u32
+    pub unjustified_minutes: u32
+    pub total_minutes: u32
+    pub delay_count: u32
+    pub official_justified: Option<f64>
+    pub official_unjustified: Option<f64>
+}
+
+/// Aggregated absence report for a semester.
 @derive(Eq, Show, std.Json)
 pub struct AbsenceReport {
     pub semester_id: str
-    pub total_minutes: u32
-    pub unjustified_minutes: u32
+    pub totals: AbsenceTotals
     pub items: Vec<Absence>
 }
 
-/// Long-lived Scodoc_Notes endpoint and caching configuration.
+/// Combined bulletin and absence snapshot returned by `releveEtudiant`.
+@derive(Eq, Show, std.Json)
+pub struct SemesterSnapshot {
+    pub bulletin: Bulletin
+    pub absences: AbsenceReport
+}
+
+/// Initial portal payload returned by `dataPremiereConnexion`.
+@derive(Eq, Show, std.Json)
+pub struct InitialSession {
+    pub config: InstanceConfig
+    pub session_nip: str
+    pub semesters: Vec<SemesterSummary>
+    pub latest_bulletin: Option<Bulletin>
+    pub latest_absences: Option<AbsenceReport>
+}
+
+/// 21-bucket cohort score distribution (integer buckets `0..=20`).
+@derive(Eq, Show, std.Json)
+pub struct Histogram {
+    pub sample_size: u32
+    pub too_few_students: bool
+    pub buckets: Vec<u32>
+}
+
+/// Cohort histogram keyed by UE or Resource/SAE code.
+@derive(Eq, Show, std.Json)
+pub struct NamedHistogram {
+    pub code: str
+    pub histogram: Histogram
+}
+
+/// Complete semester cohort histogram bundle returned by `histosSemestre`.
+@derive(Eq, Show, std.Json)
+pub struct SemesterHistograms {
+    pub semester_id: str
+    pub semester: Option<Histogram>
+    pub units: Vec<NamedHistogram>
+    pub modules: Vec<NamedHistogram>
+}
+
+/// Optional bulletin notice configured per department (`getReportPageMessage`).
+@derive(Eq, Show, std.Json)
+pub struct DepartmentMessage {
+    pub department: str
+    pub message: str
+}
+
+/// Instance-agnostic ScoDoc_Notes / Passerelle configuration.
 @derive(Eq, Show)
 pub struct Config {
     pub base_url: str
+    pub data_endpoint: str = "services/data.php"
     pub service_id: str = "scodoc"
     pub cache_ttl_ms: u64 = 300_000
+    pub student_nip: str = ""
 }

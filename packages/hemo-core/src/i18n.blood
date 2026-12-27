@@ -39,6 +39,7 @@ pub enum MessageKey {
     ErrorHttpStatus
     ErrorAuthRequired
     ErrorAuthExpired
+    ErrorAccessDenied
     ErrorCasRejected
     ErrorParseFailed
     ErrorFixtureLoad
@@ -64,6 +65,7 @@ pub enum MessageKey {
     CliUsageCommands
     CliUsageFlags
     CliDemoComplete
+    CliLiveComplete
 }
 
 /// Effect providing locale lookup and key-based translation.

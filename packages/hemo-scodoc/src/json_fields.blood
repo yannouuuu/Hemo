@@ -1,0 +1,243 @@
+/// Pure JSON decoding helpers tolerant of ScoDoc / PHP wire quirks (mixed
+/// numeric/string IDs, French decimal commas, sentinel grade markers like `~`,
+/// `ABS`, `EXC`, and empty PHP arrays `[]` standing in for empty objects `{}`).
+namespace hemo.scodoc
+
+priv fn parse_doc(raw_json: str) -> std.json.Doc fails { hemo.core.Error } {
+    try {
+        std.json.Doc.parse(raw_json)?
+    } catch {
+        std.json.Bad { .. } => fail hemo.core.Error.parse("invalid ScoDoc JSON document")
+    }
+}
+
+/// Looks up the bulletin subtree under either `"relevé"` or `"releve"`.
+priv fn get_releve_node(root: std.json.DocNode) -> Option<std.json.DocNode> from { root } {
+    if root.get("relevé") is .Some(node) && !node.is_null() {
+        .Some(node)
+    } else if root.get("releve") is .Some(node) && !node.is_null() {
+        .Some(node)
+    } else {
+        .None
+    }
+}
+
+priv fn opt_str(node: std.json.DocNode, key: str) -> Option<str> {
+    let .Some(child) = node.get(key) else {
+        return .None
+    }
+    if child.is_null() {
+        .None
+    } else {
+        child.as_str()
+    }
+}
+
+/// Reads a field as text whether ScoDoc encoded it as a JSON string or number.
+priv fn flex_str(node: std.json.DocNode, key: str) -> Option<str> {
+    let .Some(child) = node.get(key) else {
+        return .None
+    }
+    node_to_str(child)
+}
+
+priv fn node_to_str(node: std.json.DocNode) -> Option<str> {
+    if node.is_null() {
+        return .None
+    }
+    if node.as_str() is .Some(text) {
+        return .Some(text)
+    }
+    if node.as_i64() is .Some(i) {
+        return .Some("${i}")
+    }
+    if node.as_u64() is .Some(u) {
+        return .Some("${u}")
+    }
+    if node.as_f64() is .Some(f) {
+        return .Some("${f}")
+    }
+    .None
+}
+
+/// Reads an optional unsigned 32-bit integer encoded as JSON number or string.
+priv fn flex_u32(node: std.json.DocNode, key: str) -> Option<u32> {
+    let .Some(child) = node.get(key) else {
+        return .None
+    }
+    node_to_u32(child)
+}
+
+priv fn node_to_u32(node: std.json.DocNode) -> Option<u32> {
+    if node.is_null() {
+        return .None
+    }
+    if node.as_u64() is .Some(u) {
+        return if u <= std.u32.MAX_U64 { .Some(u.to_u32()) } else { .None }
+    }
+    if node.as_str() is .Some(raw) {
+        let trimmed = raw.trim()
+        if trimmed.is_empty() {
+            return .None
+        }
+        let parsed = try {
+            std.num.parse_u64(trimmed)?
+        } catch {
+            std.Malformed { .. } => return .None
+            std.Overflow { .. } => return .None
+        }
+        if parsed <= std.u32.MAX_U64 {
+            return .Some(parsed.to_u32())
+        }
+    }
+    .None
+}
+
+/// Reads an optional floating-point number encoded as JSON number or decimal string.
+priv fn flex_f64(node: std.json.DocNode, key: str) -> Option<f64> {
+    let .Some(child) = node.get(key) else {
+        return .None
+    }
+    parse_grade_node(child)
+}
+
+/// Reads a boolean that Passerelle may encode as bool, 0/1 integer, or `"true"`/`"false"`.
+priv fn opt_bool_flex(node: std.json.DocNode, key: str, fallback: bool) -> bool {
+    let .Some(child) = node.get(key) else {
+        return fallback
+    }
+    if child.is_null() {
+        return fallback
+    }
+    if child.as_bool() is .Some(flag) {
+        return flag
+    }
+    if child.as_u64() is .Some(n) {
+        return n != 0
+    }
+    if child.as_str() is .Some(raw) {
+        let trimmed = raw.trim()
+        if trimmed == "true" || trimmed == "1" {
+            return true
+        }
+        if trimmed == "false" || trimmed == "0" {
+            return false
+        }
+    }
+    fallback
+}
+
+/// Parses a ScoDoc numeric grade, returning `.None` for missing sentinels
+/// (`null`, `""`, `"~"`, `"-"`, `"EXC"`, `"ABS"`, `"NI"`, `"NP"`, `"ATT"`).
+priv fn parse_grade_node(node: std.json.DocNode) -> Option<f64> {
+    if node.is_null() {
+        return .None
+    }
+    if node.as_f64() is .Some(n) {
+        return .Some(n)
+    }
+    if node.as_str() is .Some(raw) {
+        return parse_f64_text(raw)
+    }
+    if node.is_object() {
+        if node.get("value") is .Some(inner) {
+            return parse_grade_node(inner)
+        }
+    }
+    .None
+}
+
+priv fn parse_f64_text(raw: str) -> Option<f64> {
+    let trimmed = raw.trim()
+    if is_missing_grade_sentinel(trimmed) {
+        return .None
+    }
+    let normalized = trimmed.replace(",", ".")
+    try {
+        .Some(std.num.parse_f64(normalized)?)
+    } catch {
+        std.Malformed { .. } => .None
+    }
+}
+
+priv fn is_missing_grade_sentinel(trimmed: str) -> bool {
+    trimmed.is_empty()
+        || trimmed == "~"
+        || trimmed == "-"
+        || trimmed == "EXC"
+        || trimmed == "ABS"
+        || trimmed == "NI"
+        || trimmed == "NP"
+        || trimmed == "ATT"
+        || trimmed == "undefined"
+        || trimmed == "NaN"
+}
+
+/// Parses a ScoDoc grade stats object `{ value, min, moy, max }` or bare scalar.
+priv fn parse_grade_stats(node: std.json.DocNode) -> GradeStats {
+    if !node.is_object() {
+        let raw_value = node_to_str(node) ?? ""
+        return GradeStats {
+            value: parse_grade_node(node),
+            raw_value,
+            min: .None,
+            average: .None,
+            max: .None,
+        }
+    }
+    GradeStats {
+        value: flex_f64(node, "value"),
+        raw_value: flex_str(node, "value") ?? "",
+        min: flex_f64(node, "min"),
+        average: flex_f64(node, "moy"),
+        max: flex_f64(node, "max"),
+    }
+}
+
+priv fn empty_grade_stats() -> GradeStats {
+    GradeStats { value: .None, raw_value: "", min: .None, average: .None, max: .None }
+}
+
+/// Parses a ScoDoc rank object (`{ value, total }` or `{ value, ninscrits }`).
+priv fn parse_rank_node(node: std.json.DocNode) -> Option<Rank> {
+    if !node.is_object() {
+        return .None
+    }
+    let pos = flex_u32(node, "value") ?? (flex_u32(node, "rang") ?? 0u32)
+    let tot = flex_u32(node, "total") ?? (flex_u32(node, "ninscrits") ?? 0u32)
+    if pos == 0 || tot == 0 {
+        return .None
+    }
+    .Some(Rank { position: pos, total: tot })
+}
+
+/// Parses ScoDoc ECTS `{ acquis, total }` (or numeric total fallback).
+priv fn parse_ects_node(node: std.json.DocNode) -> EctsProgress {
+    if node.is_object() {
+        let acquired = flex_f64(node, "acquis") ?? 0.0
+        let total = flex_f64(node, "total") ?? 0.0
+        return EctsProgress { acquired, total }
+    }
+    let total = parse_grade_node(node) ?? 0.0
+    EctsProgress { acquired: 0.0, total }
+}
+
+priv fn field_grade(node: std.json.DocNode, key: str) -> Option<f64> {
+    if node.get(key) is .Some(child) { parse_grade_node(child) } else { .None }
+}
+
+priv fn field_grade_stats(node: std.json.DocNode, key: str) -> GradeStats {
+    if node.get(key) is .Some(child) { parse_grade_stats(child) } else { empty_grade_stats() }
+}
+
+priv fn field_rank(node: std.json.DocNode, key: str) -> Option<Rank> {
+    if node.get(key) is .Some(child) { parse_rank_node(child) } else { .None }
+}
+
+priv fn field_ects(node: std.json.DocNode, key: str) -> EctsProgress {
+    if node.get(key) is .Some(child) {
+        parse_ects_node(child)
+    } else {
+        EctsProgress { acquired: 0.0, total: 0.0 }
+    }
+}

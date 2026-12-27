@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 212 64" width="212" height="64" role="img" aria-label="Hemo">
+  <g fill="#f5f5f5">
+    <path d="M 7.5 14.5 A 6.75 6.75 0 0 1 21 14.5 L 21 33.5 C 21 42.4 15.6 50 7.5 56 Z"/>
+    <path transform="rotate(180 32 32)" d="M 7.5 14.5 A 6.75 6.75 0 0 1 21 14.5 L 21 33.5 C 21 42.4 15.6 50 7.5 56 Z"/>
+    <path d="M 22 42 C 23.4 31.2 31.2 23.4 42 22 C 40.6 32.8 32.8 40.6 22 42 Z"/>
+    <text x="74" y="48.5" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="48" font-weight="600" letter-spacing="-2.2">hemo</text>
+  </g>
+</svg>

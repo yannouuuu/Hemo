@@ -1,0 +1,106 @@
+/// In-memory `Auth` mock layer supporting seeded sessions and deterministic
+/// invalidation/refresh flows.
+namespace hemo.core
+
+/// Seed configuration for `Auth.Memory`.
+pub struct AuthTable {
+    priv sessions: Map<str, AuthSession>
+    priv refresh_kinds: Map<str, AuthKind>
+    priv refresh_ttl_ms: u64
+}
+
+/// Creates an empty `AuthTable`.
+pub fn AuthTable.new() -> AuthTable {
+    AuthTable {
+        sessions: Map.new(),
+        refresh_kinds: Map.new(),
+        refresh_ttl_ms: 1_800_000,
+    }
+}
+
+/// Registers an initial synthetic session for `session.service_id`.
+/// Invalidating a registered service causes `Auth.Memory` to mint a fresh
+/// synthetic token on the next lookup so refresh paths stay testable.
+pub fn AuthTable.with_session(move table: AuthTable, move session: AuthSession) -> AuthTable {
+    let sid = session.service_id.clone()
+    let kind = session.kind
+    table.refresh_kinds.insert(sid.clone(), kind)
+    table.sessions.insert(move sid, move session)
+    table
+}
+
+/// Control surface for mutating or observing `Auth.Memory`.
+pub service AuthControl {
+    fn put_session(session: AuthSession)
+    fn invalidation_count() -> u64
+}
+
+priv struct AuthState {
+    sessions: Map<str, AuthSession>
+    refresh_kinds: Map<str, AuthKind>
+    refresh_ttl_ms: u64
+    invalidations: u64
+    next_generation: u64
+}
+
+priv fn make_auth_state(move table: AuthTable) -> Shared<Mutex<AuthState>> {
+    Shared.new_mutex(AuthState {
+        sessions: table.sessions,
+        refresh_kinds: table.refresh_kinds,
+        refresh_ttl_ms: table.refresh_ttl_ms,
+        invalidations: 0,
+        next_generation: 1,
+    })
+}
+
+priv fn resolve_mock_session(
+    mut s: AuthState,
+    service_id: str,
+    now: u64,
+) -> AuthSession fails { Error } {
+    if s.sessions.get_cloned(service_id) is .Some(existing) {
+        return existing
+    }
+    let .Some(kind) = s.refresh_kinds.get_cloned(service_id) else {
+        fail Error.auth_required(service_id)
+    }
+    let gen = s.next_generation
+    s.next_generation += 1
+    let renewed = AuthSession {
+        service_id: service_id.clone(),
+        kind,
+        token: "synthetic-token-${service_id}-${gen}",
+        expires_at_ms: now + s.refresh_ttl_ms,
+    }
+    s.sessions.insert(service_id.clone(), renewed.clone())
+    renewed
+}
+
+/// In-memory `Auth` layer storing synthetic sessions and supporting refresh.
+pub layer Auth.Memory(move table: AuthTable): Auth, AuthControl needs { Clock } {
+    let state: Shared<Mutex<AuthState>> = make_auth_state(move table)
+
+    fn session(service_id: str) -> AuthSession fails { Error } {
+        let now = Clock.now_ms()
+        state.with_mutex { s => resolve_mock_session(mut s, service_id, now)? }
+    }
+
+    fn invalidate(service_id: str) {
+        state.with_mutex { s =>
+            let _ = s.sessions.remove(service_id)
+            s.invalidations += 1
+        }
+    }
+
+    fn put_session(session: AuthSession) {
+        state.with_mutex { s =>
+            let sid = session.service_id.clone()
+            s.refresh_kinds.insert(sid.clone(), session.kind)
+            s.sessions.insert(move sid, session.clone())
+        }
+    }
+
+    fn invalidation_count() -> u64 {
+        state.with_mutex { s => s.invalidations }
+    }
+}

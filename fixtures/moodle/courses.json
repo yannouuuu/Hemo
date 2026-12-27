@@ -4,6 +4,9 @@
     "shortname": "R3.01-WEB",
     "fullname": "R3.01 — Développement Web & API",
     "categoryname": "BUT Informatique S3",
+    "summary": "Conception d'API modulaires, normalisation JSON et gestion des erreurs.",
+    "startdate": 1756713600,
+    "enddate": 1768953600,
     "progress": 75,
     "visible": 1
   },
@@ -12,6 +15,9 @@
     "shortname": "R3.02-ALGO",
     "fullname": "R3.02 — Développement efficace",
     "categoryname": "BUT Informatique S3",
+    "summary": "Structures arborescentes, graphes et analyse de complexité.",
+    "startdate": 1756713600,
+    "enddate": 1768953600,
     "progress": 60,
     "visible": 1
   },
@@ -19,7 +25,6 @@
     "id": 103,
     "shortname": "SAE3.01-APP",
     "fullname": "SAÉ 3.01 — Architecture d'application",
-    "categoryname": "BUT Informatique S3",
     "progress": null,
     "visible": 1
   }

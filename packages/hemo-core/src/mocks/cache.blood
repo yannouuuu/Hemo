@@ -1,0 +1,74 @@
+/// In-memory TTL-aware `Cache` mock layer driven by the ambient `Clock` effect.
+namespace hemo.core
+
+/// Counters exposed by `CacheControl` for observability in tests and CLI runs.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CacheStats {
+    pub hits: u64 = 0
+    pub misses: u64 = 0
+    pub puts: u64 = 0
+}
+
+priv struct CacheState {
+    entries: Map<str, CacheEntry>
+    stats: CacheStats
+}
+
+/// Control surface for inspecting and clearing `Cache.Memory`.
+pub service CacheControl {
+    fn stats() -> CacheStats
+    fn clear()
+}
+
+priv fn lookup_cache_entry(mut s: CacheState, key: str, now: u64) -> Option<CacheEntry> {
+    let .Some(entry) = s.entries.get_cloned(key) else {
+        s.stats.misses += 1
+        return .None
+    }
+    if entry.is_expired(now) {
+        let _ = s.entries.remove(key)
+        s.stats.misses += 1
+        return .None
+    }
+    s.stats.hits += 1
+    .Some(entry)
+}
+
+/// In-memory TTL-aware `Cache` layer driven by `Clock`.
+pub layer Cache.Memory(): Cache, CacheControl needs { Clock } {
+    let state: Shared<Mutex<CacheState>> = Shared.new_mutex(CacheState {
+        entries: Map.new(),
+        stats: CacheStats {},
+    })
+
+    fn get(key: str) -> Option<CacheEntry> {
+        let now = Clock.now_ms()
+        state.with_mutex { s => lookup_cache_entry(mut s, key, now) }
+    }
+
+    fn put(key: str, value: str, ttl_ms: u64) {
+        let now = Clock.now_ms()
+        state.with_mutex { s =>
+            let entry = CacheEntry { value: value.clone(), stored_at_ms: now, ttl_ms }
+            s.entries.insert(key.clone(), move entry)
+            s.stats.puts += 1
+        }
+    }
+
+    fn remove(key: str) {
+        state.with_mutex { s =>
+            let _ = s.entries.remove(key)
+        }
+    }
+
+    fn stats() -> CacheStats {
+        state.with_mutex { s => s.stats }
+    }
+
+    fn clear() {
+        state.with_mutex { s =>
+            s.entries = Map.new()
+            s.stats = CacheStats {}
+        }
+    }
+}

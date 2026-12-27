@@ -1,0 +1,116 @@
+/// Moodle internal AJAX Web Services protocol (`lib/ajax/service.php`), used
+/// both for unauthenticated discovery (`tool_mobile_get_public_config`) and
+/// authenticated CAS web sessions when `enablemobilewebservice == 0`.
+namespace hemo.moodle
+
+/// Builds the `lib/ajax/service.php` endpoint URL for `method_name`.
+pub fn ajax_url(config: Config, method_name: str) -> str {
+    let base = strip_trailing_slash(config.base_url)
+    let encoded_method = percent_encode(method_name)
+    if config.sesskey.is_empty() {
+        "${base}/lib/ajax/service.php?info=${encoded_method}"
+    } else {
+        let sk = percent_encode(config.sesskey)
+        "${base}/lib/ajax/service.php?sesskey=${sk}&info=${encoded_method}"
+    }
+}
+
+/// Builds a single-call Moodle AJAX batch JSON request body:
+/// `[{"index":0,"methodname":"...","args":...}]`.
+pub fn ajax_request_body(method_name: str, args_json: str) -> str fails { hemo.core.Error } {
+    let w = std.json.Writer.new()
+    try {
+        w.array { mut w =>
+            w.object { mut w =>
+                w.field_u64("index", 0)
+                w.field_str("methodname", method_name)
+                w.field_raw("args", args_json)?
+            }
+        }
+    } catch {
+        std.json.Bad { .. } => fail hemo.core.Error.parse("invalid AJAX args JSON")
+    }
+    w.finish()
+}
+
+/// Unwraps a Moodle AJAX batch response (`[{"error":false,"data":...}]`),
+/// returning the serialized JSON of `data` or failing with a mapped error.
+pub fn unwrap_ajax_data(raw_json: str) -> str fails { hemo.core.Error } {
+    let doc = parse_doc(raw_json)?
+    let root = doc.root()
+    if !root.is_array() {
+        check_exception(root)?
+        fail hemo.core.Error.parse("expected Moodle AJAX batch array")
+    }
+    let .Some(first) = root.at(0) else {
+        fail hemo.core.Error.parse("empty Moodle AJAX response array")
+    }
+    check_ajax_entry_error(first)?
+    let .Some(data) = first.get("data") else {
+        fail hemo.core.Error.parse("missing 'data' field in Moodle AJAX response")
+    }
+    data.encode()
+}
+
+/// Parses `tool_mobile_get_public_config` (raw AJAX envelope or unwrapped
+/// `data` object) into `PublicConfig`.
+pub fn parse_public_config(raw_json: str) -> PublicConfig fails { hemo.core.Error } {
+    let unwrapped = unwrap_if_ajax_batch(raw_json)?
+    let doc = parse_doc(unwrapped)?
+    let root = doc.root()
+    check_exception(root)?
+    if !root.is_object() {
+        fail hemo.core.Error.parse("expected Moodle public config object")
+    }
+    PublicConfig {
+        site_name: opt_str(root, "sitename") ?? "",
+        wwwroot: opt_str(root, "httpswwwroot") ?? (opt_str(root, "wwwroot") ?? ""),
+        lang: opt_str(root, "lang") ?? "en",
+        enable_webservices: opt_bool_or(root, "enablewebservices", false),
+        enable_mobile_webservice: opt_bool_or(root, "enablemobilewebservice", false),
+        cas_login_url: find_cas_provider_url(root),
+    }
+}
+
+priv fn check_ajax_entry_error(entry: std.json.DocNode) fails { hemo.core.Error } {
+    if !(entry.get("error") is .Some(flag) && flag.as_bool() == .Some(true)) {
+        return
+    }
+    let .Some(ex) = entry.get("exception") else {
+        fail hemo.core.Error.http_status(400, "Moodle AJAX service error")
+    }
+    let code = opt_str(ex, "errorcode") ?? "moodle_exception"
+    let message = opt_str(ex, "message") ?? code
+    fail map_error(code, message)
+}
+
+priv fn unwrap_if_ajax_batch(raw_json: str) -> str fails { hemo.core.Error } {
+    let trimmed = raw_json.trim()
+    if trimmed.starts_with("[") {
+        unwrap_ajax_data(trimmed)?
+    } else {
+        trimmed
+    }
+}
+
+priv fn find_cas_provider_url(root: std.json.DocNode) -> Option<str> {
+    let .Some(providers) = root.get("identityproviders") else {
+        return .None
+    }
+    if !providers.is_array() {
+        return .None
+    }
+    let first_url: Option<str> = .None
+    let it = providers.elems()
+    while it.next(providers) is .Some(item) {
+        if opt_str(item, "url") is .Some(url) {
+            if url.contains("CAS") || url.contains("cas") {
+                return .Some(url)
+            }
+            if first_url is .None {
+                first_url = .Some(url)
+            }
+        }
+    }
+    first_url
+}

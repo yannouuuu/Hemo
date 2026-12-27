@@ -1,0 +1,86 @@
+/// Unit tests for `hemo-live` CAS HTML parsing and `Http.Live` adapter logic.
+namespace hemo.live
+
+test "extract_hidden_input parses Apereo CAS execution token in either quote style" {
+    let html = """
+    <form method="post" id="fm1" action="login">
+      <input type="hidden" name="execution" value="e1s1-demo-token"/>
+      <input type="hidden" name="_eventId" value='submit'/>
+    </form>
+    """
+    assert extract_hidden_input(html, "execution") == .Some("e1s1-demo-token")
+    assert extract_hidden_input(html, "_eventId") == .Some("submit")
+    assert extract_hidden_input(html, "missing") is .None
+}
+
+test "extract_moodle_sesskey locates sesskey inside Moodle page script" {
+    let html = r#"<script>M.cfg = {"wwwroot":"https://moodle.mock.local","sesskey":"AbCdEf1234","sessiontimeout":"7200"};</script>"#
+    assert extract_moodle_sesskey(html) == .Some("AbCdEf1234")
+    assert extract_moodle_sesskey("<html>no config</html>") is .None
+}
+
+test "build_cas_post_body percent-encodes special characters cleanly" {
+    let body = build_cas_post_body("demo.user", "p@ss#1&2", "e1s1+abc")
+    assert body == "username=demo.user&password=p%40ss%231%262&execution=e1s1%2Babc&_eventId=submit"
+}
+
+test "perform_cas_login drives GET form then POST submit through hemo.core.Http" {
+    let url = "https://cas.mock.local/login?service=https%3A%2F%2Fmoodle.mock.local"
+    let replies: Vec<hemo.core.MockReply> = [
+        .Respond(hemo.core.HttpResponse.ok(r#"<form><input type="hidden" name="execution" value="exec-42"/></form>"#)),
+        .Respond(hemo.core.HttpResponse.ok(r#"<script>M.cfg={"sesskey":"live-sess-99"};</script>"#)),
+    ]
+    let table = hemo.core.MockHttpTable.new().with_sequence(url, move replies)
+
+    provide {
+        hemo.core.Http.Mock(move table),
+        hemo.core.Clock.Fixed(1_000),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.En),
+    } {
+        let html = perform_cas_login(url, "student-demo-01", "synthetic-pass")?
+        assert extract_moodle_sesskey(html) == .Some("live-sess-99")
+        let reqs = hemo.core.HttpControl.requests()
+        assert reqs.len() == 2
+        assert reqs[0].method == .Get
+        assert reqs[1].method == .Post
+        assert reqs[1].body.contains("execution=exec-42")
+    }
+}
+
+test "perform_cas_login submits to redirected final_url for cross-host CAS discovery" {
+    let entry_url = "https://scodoc.mock.local/services/doAuth.php?href=https%3A%2F%2Fscodoc.mock.local%2F"
+    let cas_final = "https://cas.mock.local/login?service=https%3A%2F%2Fscodoc.mock.local%2Fservices%2FdoAuth.php"
+    let form_resp = hemo.core.HttpResponse {
+        status: 200,
+        body: r#"<form method="post"><input type="hidden" name="execution" value="exec-99"/></form>"#,
+        final_url: cas_final.clone(),
+    }
+    let table = hemo.core.MockHttpTable.new()
+        .with_response(entry_url, move form_resp)
+        .with_ok(cas_final, "<html><body>Portal Ready</body></html>")
+
+    provide {
+        hemo.core.Http.Mock(move table),
+        hemo.core.Clock.Fixed(1_000),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.En),
+    } {
+        let html = perform_cas_login(entry_url, "student-demo-01", "synthetic-pass")?
+        assert html.contains("Portal Ready")
+        let reqs = hemo.core.HttpControl.requests()
+        assert reqs.len() == 2
+        assert reqs[0].url == entry_url
+        assert reqs[1].url == cas_final
+    }
+}
+
+test "parse_curl_response extracts body, HTTP status, and post-redirect URL" {
+    let raw = "{\"redirect\":\"/services/doAuth.php\"}\n__HEMO_META__\n200\nhttps://iut.example.edu/services/data.php"
+    let resp = parse_curl_response(raw)?
+    assert resp.status == 200
+    assert resp.body == r#"{"redirect":"/services/doAuth.php"}"#
+    assert resp.final_url == "https://iut.example.edu/services/data.php"
+    assert is_tls_version_alert("tls handshake: Error.Alert { code: 70, at: Phase.ServerHello }")
+    assert !is_tls_version_alert("connection refused")
+}

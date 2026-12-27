@@ -1,9 +1,9 @@
-/// Unit tests for `hemo-moodle` parsers, legacy REST exception mapping, and
-/// effect-driven client calls.
+/// Unit and effect-mocked tests for `hemo-moodle`: `QueryBuilder` encoding,
+/// Moodle error mapping (EN/FR), pure JSON normalization, and client operations.
 namespace hemo.moodle
 
 priv fn sample_config() -> Config {
-    Config { base_url: "https://moodle.example.test", cache_ttl_ms: 60_000 }
+    Config { base_url: "https://moodle.example.test/", cache_ttl_ms: 60_000 }
 }
 
 priv fn sample_auth() -> hemo.core.AuthTable {
@@ -15,82 +15,268 @@ priv fn sample_auth() -> hemo.core.AuthTable {
     })
 }
 
-test "parse_courses handles integer booleans and nullable progress" {
+priv fn sample_site_info_json() -> str {
+    r#"{"userid":4201,"username":"student-demo-01","fullname":"Camille Exemple","sitename":"Université Exemple","siteurl":"https://moodle.example.test","lang":"fr","release":"4.5.2"}"#
+}
+
+// ---------------------------------------------------------------------------
+// Query builder & wsfunction parameter encoding
+// ---------------------------------------------------------------------------
+
+test "QueryBuilder encodes wsfunction, scalars, indexed arrays, and criteria" {
+    let config = sample_config()
+    let ids: Vec<u64> = [101, 202]
+    let filters: Vec<QueryParam> = [
+        QueryParam { key: "email", value: "demo user@example.test" },
+        QueryParam { key: "status", value: "active&open" },
+    ]
+    let url = QueryBuilder.new("core_user_get_users")
+        .param_u64("limit", 10)
+        .indexed_u64("courseids", ids)
+        .criteria(filters)
+        .build_url(config)
+
+    assert url.starts_with("https://moodle.example.test/webservice/rest/server.php?")
+    assert url.contains("wsfunction=core_user_get_users&moodlewsrestformat=json")
+    assert url.contains("&limit=10")
+    assert url.contains("&courseids[0]=101&courseids[1]=202")
+    assert url.contains("&criteria[0][key]=email&criteria[0][value]=demo%20user%40example.test")
+    assert url.contains("&criteria[1][key]=status&criteria[1][value]=active%26open")
+}
+
+test "percent_encode keeps RFC 3986 unreserved bytes and escapes reserved ones" {
+    assert percent_encode("abc-123_456.789~") == "abc-123_456.789~"
+    assert percent_encode("a b=c&d") == "a%20b%3Dc%26d"
+}
+
+// ---------------------------------------------------------------------------
+// Error mapping & EN/FR i18n
+// ---------------------------------------------------------------------------
+
+test "Moodle API error codes map to typed hemo-core errors in EN and FR" {
+    let invalid_raw = r#"{"exception":"moodle_exception","errorcode":"invalidtoken","message":"Invalid token"}"#
+    let .Some(auth_err) = parse_error_payload(invalid_raw)? else {
+        assert false
+        return
+    }
+    assert auth_err.kind == .AuthExpired
+
+    let access_err = map_error("accessexception", "Access control exception")
+    assert access_err.kind == .AccessDenied
+
+    let param_err = map_error("invalidparameter", "Missing userid")
+    assert param_err.kind == .InvalidInput
+
+    let missing_err = map_error("dml_missing_record_exception", "Course not found")
+    assert missing_err.kind == .HttpStatus && missing_err.status == 404
+
+    provide { hemo.core.I18n.Catalog(.En) } {
+        assert auth_err.localized().contains("Authentication session expired")
+        assert access_err.localized().contains("Access denied by upstream service")
+        assert param_err.localized().contains("Invalid command argument")
+    }
+    provide { hemo.core.I18n.Catalog(.Fr) } {
+        assert auth_err.localized().contains("expiré")
+        assert access_err.localized().contains("Accès refusé")
+        assert param_err.localized().contains("Argument de commande invalide")
+    }
+}
+
+test "parse_error_payload returns None for ordinary JSON payloads" {
+    assert parse_error_payload("[]")? is .None
+    assert parse_error_payload(sample_site_info_json())? is .None
+}
+
+// ---------------------------------------------------------------------------
+// Pure JSON normalization
+// ---------------------------------------------------------------------------
+
+test "parse_site_info extracts MoodleUser profile and site metadata" {
+    let user = parse_site_info(sample_site_info_json())?
+    assert user.id == 4201
+    assert user.username == "student-demo-01"
+    assert user.full_name == "Camille Exemple"
+    assert user.lang == "fr"
+    assert user.moodle_release == "4.5.2"
+}
+
+test "parse_courses handles integer booleans, nullable progress, and missing fields" {
     let raw = """
     [
-      { "id": 101, "shortname": "R3.01", "fullname": "Web & API", "categoryname": "S3", "progress": 75, "visible": 1 },
-      { "id": 102, "shortname": "R3.02", "fullname": "Algo", "categoryname": "S3", "progress": null, "visible": 0 }
+      {
+        "id": 101,
+        "shortname": "R3.01",
+        "fullname": "Web & API",
+        "categoryname": "S3",
+        "summary": "REST APIs",
+        "startdate": 1756713600,
+        "enddate": 0,
+        "progress": 75,
+        "visible": 1
+      },
+      {
+        "id": 102,
+        "shortname": "R3.02",
+        "fullname": "Algo",
+        "progress": null,
+        "visible": 0
+      }
     ]
     """
     let courses = parse_courses(raw)?
     assert courses.len() == 2
+    assert courses[0].summary == "REST APIs"
+    assert courses[0].start_timestamp == .Some(1756713600)
+    assert courses[0].end_timestamp is .None
     assert courses[0].progress_percent == .Some(75u8)
     assert courses[0].visible
+    assert courses[1].category == ""
     assert courses[1].progress_percent is .None
     assert !courses[1].visible
 }
 
-test "parse_assignments flattens nested course assignments and normalizes due dates" {
+test "parse_course_contents normalizes sections, module kinds, and optional attachment fields" {
+    let raw = """
+    [
+      {
+        "id": 10,
+        "section": 1,
+        "name": "Week 1",
+        "visible": 1,
+        "modules": [
+          {
+            "id": 201,
+            "modname": "resource",
+            "name": "Slides",
+            "visible": 1,
+            "contents": [
+              { "filename": "slides.pdf", "mimetype": "application/pdf", "filesize": 1024, "filepath": "/slides.pdf", "fileurl": "https://moodle.example.test/f/slides.pdf" }
+            ]
+          },
+          {
+            "id": 202,
+            "modname": "url",
+            "name": "RFC 9110",
+            "url": "https://httpwg.org/specs/rfc9110.html",
+            "visible": 1,
+            "contents": [
+              { "filename": "rfc9110.html" }
+            ]
+          },
+          { "id": 203, "modname": "folder", "name": "Labs", "visible": 1 },
+          { "id": 204, "modname": "assign", "name": "Lab 1", "visible": 1 },
+          { "id": 205, "modname": "quiz", "name": "Quiz 1", "visible": 0 }
+        ]
+      }
+    ]
+    """
+    let sections = parse_course_contents(raw)?
+    assert sections.len() == 1
+    assert sections[0].position == 1
+    assert sections[0].summary == ""
+    assert sections[0].items.len() == 5
+    assert sections[0].items[0].kind == .Resource
+    assert sections[0].items[0].files[0].url == .Some("https://moodle.example.test/f/slides.pdf")
+    assert sections[0].items[1].kind == .Url
+    assert sections[0].items[1].files[0].size_bytes == 0
+    assert sections[0].items[1].files[0].mime_type == "application/octet-stream"
+    assert sections[0].items[2].kind == .Folder
+    assert sections[0].items[3].kind == .Assignment
+    assert sections[0].items[4].kind == .Quiz
+    assert !sections[0].items[4].visible
+}
+
+test "parse_assignments handles no due date, submitted state, and late flag calculation" {
     let raw = """
     {
       "courses": [
         {
           "id": 101,
           "assignments": [
-            { "id": 5001, "name": "TP1", "duedate": 1761519600, "grade": 20.0, "submission_status": "graded" },
-            { "id": 5002, "name": "Bonus", "duedate": 0, "grade": 10.0, "submission_status": "draft" }
+            { "id": 5001, "name": "TP1", "duedate": 1000, "grade": 20.0, "submission_status": "graded", "late": false },
+            { "id": 5002, "name": "TP2", "duedate": 1000, "grade": 20.0, "submission_status": "submitted", "late": true },
+            { "id": 5003, "name": "Open", "duedate": 0, "grade": 10.0, "submission_status": "new" },
+            { "id": 5004, "name": "Overdue draft", "duedate": 1000, "grade": 20.0, "submission_status": "draft" }
           ]
         }
       ]
     }
     """
-    let items = parse_assignments(raw)?
-    assert items.len() == 2
-    assert items[0].course_id == 101
-    assert items[0].due_timestamp == .Some(1761519600)
-    assert items[0].state == .Graded
-    assert items[1].due_timestamp is .None
-    assert items[1].state == .Draft
+    let items = parse_assignments(raw, 2000)?
+    assert items.len() == 4
+    assert items[0].state == .Graded && !items[0].is_late
+    assert items[1].state == .Submitted && items[1].is_late
+    assert items[2].due_timestamp is .None && !items[2].is_late
+    assert items[3].state == .Draft && items[3].is_late
 }
 
-test "parse_course_files flattens sections and modules" {
-    let raw = """
-    [
-      {
-        "name": "Week 1",
-        "modules": [
-          {
-            "contents": [
-              { "filename": "slides.pdf", "mimetype": "application/pdf", "filesize": 1024, "filepath": "/slides.pdf" }
-            ]
-          }
-        ]
-      }
-    ]
-    """
-    let files = parse_course_files(raw)?
-    assert files.len() == 1
-    assert files[0].name == "slides.pdf"
-    assert files[0].section_name == "Week 1"
-    assert files[0].size_bytes == 1024
-}
+// ---------------------------------------------------------------------------
+// Effect-driven client operations with mock handlers
+// ---------------------------------------------------------------------------
 
-test "Moodle HTTP-200 invalidtoken payload maps to AuthExpired error" {
-    let raw = r#"{"exception":"moodle_exception","errorcode":"invalidtoken","message":"Invalid token"}"#
-    let outcome = try parse_courses(raw)
-    assert match outcome {
-        .Err(err) => err.kind == .AuthExpired
-        .Ok(_) => false
+test "client get_courses reuses cached site_info and resolves userid" {
+    let config = sample_config()
+    let table = hemo.core.MockHttpTable.new()
+        .with_ok(site_info_url(config), sample_site_info_json())
+        .with_ok(
+            courses_url(config, 4201),
+            r#"[{"id":101,"shortname":"R3.01","fullname":"Web","progress":80,"visible":1}]"#,
+        )
+    let auth = sample_auth()
+
+    provide {
+        hemo.core.Http.Mock(move table),
+        hemo.core.Auth.Memory(move auth),
+        hemo.core.Clock.Fixed(1_765_000_000_000),
+        hemo.core.Cache.Memory(),
+        hemo.core.Retry.Immediate(hemo.core.RetryPolicy {}),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.En),
+    } {
+        let user = get_site_info(config)?
+        assert user.id == 4201
+        let courses = get_courses(config)?
+        assert courses.len() == 1
+        assert courses[0].short_name == "R3.01"
+        // site_info was cached so only 2 HTTP calls ran in total (site_info + courses).
+        assert hemo.core.HttpControl.request_count() == 2
+        assert hemo.core.CacheControl.stats().hits == 1
     }
 }
 
-test "Moodle client routes wsfunction URLs through mock effects and caches results" {
+test "client get_assignments encodes indexed courseids and retries transient 503" {
     let config = sample_config()
-    let table = hemo.core.MockHttpTable.new()
-        .with_ok(
-            rest_url(config, "mod_forum_get_forum_discussions", "courseid=101"),
-            r#"{"discussions":[{"id":9001,"name":"Welcome","userfullname":"Prof. A. Martin","created":1763110800,"message":"Synthetic notice"}]}"#,
-        )
+    let ids: Vec<u64> = [101, 102]
+    let replies: Vec<hemo.core.MockReply> = [
+        .Respond(hemo.core.HttpResponse.with_status(503, "busy")),
+        .Respond(hemo.core.HttpResponse.ok(r#"{"courses":[{"id":101,"assignments":[{"id":5001,"name":"TP1","duedate":1000,"grade":20.0,"submission_status":"new"}]}]}"#)),
+    ]
+    let table = hemo.core.MockHttpTable.new().with_sequence(assignments_url(config, ids), move replies)
+    let auth = sample_auth()
+
+    provide {
+        hemo.core.Http.Mock(move table),
+        hemo.core.Auth.Memory(move auth),
+        hemo.core.Clock.Fixed(2_000_000),
+        hemo.core.Cache.Memory(),
+        hemo.core.Retry.Immediate(hemo.core.RetryPolicy {}),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.En),
+    } {
+        let items = get_assignments(config, ids)?
+        assert items.len() == 1
+        assert items[0].is_late
+        assert hemo.core.RetryControl.stats().waits == 1
+        assert hemo.core.HttpControl.request_count() == 2
+    }
+}
+
+test "client surfaces HTTP-200 invalidtoken payload as localized AuthExpired error" {
+    let config = sample_config()
+    let table = hemo.core.MockHttpTable.new().with_ok(
+        announcements_url(config, .None),
+        r#"{"exception":"moodle_exception","errorcode":"invalidtoken","message":"Invalid token - token not found"}"#,
+    )
     let auth = sample_auth()
 
     provide {
@@ -102,15 +288,55 @@ test "Moodle client routes wsfunction URLs through mock effects and caches resul
         hemo.core.Logger.Memory(),
         hemo.core.I18n.Catalog(.Fr),
     } {
-        let first = list_announcements(config, 101)?
-        assert first.len() == 1
-        assert first[0].title == "Welcome"
-        assert first[0].author_alias == "Prof. A. Martin"
-        assert hemo.core.HttpControl.request_count() == 1
+        let outcome = try get_announcements(config)
+        assert match outcome {
+            .Err(err) => err.kind == .AuthExpired && err.localized().contains("expiré")
+            .Ok(_) => false
+        }
+    }
+}
 
-        let second = list_announcements(config, 101)?
-        assert second.len() == 1
-        assert hemo.core.HttpControl.request_count() == 1
-        assert hemo.core.CacheControl.stats().hits == 1
+test "parse_public_config and AJAX transport mode unwrap Moodle batch responses" {
+    let raw_pub = r#"[{"error":false,"data":{"wwwroot":"https://moodle.mock.local","sitename":"Université Exemple","enablewebservices":1,"enablemobilewebservice":0,"lang":"fr","identityproviders":[{"name":"CAS","url":"https://moodle.mock.local/login/index.php?authCAS=CAS"}]}}]"#
+    let pub_cfg = parse_public_config(raw_pub)?
+    assert pub_cfg.site_name == "Université Exemple"
+    assert pub_cfg.enable_webservices
+    assert !pub_cfg.enable_mobile_webservice
+    assert pub_cfg.cas_login_url == .Some("https://moodle.mock.local/login/index.php?authCAS=CAS")
+
+    let ajax_err = r#"[{"error":true,"exception":{"errorcode":"servicerequireslogin","message":"Session expired"}}]"#
+    let unwrapped_err = try unwrap_ajax_data(ajax_err)
+    assert match unwrapped_err {
+        .Err(err) => err.kind == .AuthExpired
+        .Ok(_) => false
+    }
+
+    let config = Config {
+        base_url: "https://moodle.mock.local",
+        transport: .Ajax,
+        sesskey: "sess-123",
+    }
+    let ajax_courses_url = ajax_url(config, "core_course_get_enrolled_courses_by_timeline_classification")
+    let ajax_courses_body = r#"[{"error":false,"data":{"courses":[{"id":101,"shortname":"R3.01","fullname":"Web & API","coursecategory":"S3","progress":75,"hidden":false}],"nextoffset":1}}]"#
+    let table = hemo.core.MockHttpTable.new()
+        .with_ok(public_config_url(config), raw_pub)
+        .with_ok(ajax_courses_url, ajax_courses_body)
+    let auth = sample_auth()
+
+    provide {
+        hemo.core.Http.Mock(move table),
+        hemo.core.Auth.Memory(move auth),
+        hemo.core.Clock.Fixed(1_000),
+        hemo.core.Cache.Memory(),
+        hemo.core.Retry.Immediate(hemo.core.RetryPolicy {}),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.En),
+    } {
+        let info = get_public_config(config)?
+        assert info.lang == "fr"
+        let courses = get_courses(config)?
+        assert courses.len() == 1
+        assert courses[0].category == "S3"
+        assert courses[0].visible
     }
 }

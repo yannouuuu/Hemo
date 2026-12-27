@@ -1,0 +1,289 @@
+/// Live 100% Blood HTTPS/TLS 1.3 + CookieJar + CAS SSO runner for `hemo-cli`.
+/// Swaps `hemo.core.Http.Mock` for `hemo.live.Http.Live` while reusing both
+/// `dispatch_moodle_command` and `dispatch_scodoc_command` unchanged.
+namespace hemo.cli
+
+/// Runs a Moodle or ScoDoc CLI command live over real Blood TLS 1.3 + HTTP/1.1.
+/// Credentials are read only from environment variables (`HEMO_MOODLE_TOKEN`,
+/// `HEMO_SCODOC_TOKEN`, `HEMO_SCODOC_COOKIE`, or `HEMO_CAS_USER` + `HEMO_CAS_PASS`)
+/// and are never logged or persisted.
+priv fn execute_live(
+    options: CliOptions,
+) -> str needs {
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Clock,
+    std.sys.Net,
+    std.sys.Poll,
+    std.sys.Random,
+    std.sys.TlsRoots,
+    std.sys.Dns,
+    std.tasks.Tasks,
+} fails { hemo.core.Error } {
+    let base_url = resolve_live_url(options)?
+    let jar = init_cookie_jar()?
+    defer Shared.release_mutex(move jar)
+    let (cookie_dir, cookie_file) = create_cookie_session_file()?
+    defer cleanup_cookie_session(cookie_dir, cookie_file)
+
+    provide {
+        http.DnsLookup,
+        http.Client.Live,
+        http.Client.Cookies(jar),
+        http.Client.Redirects(http.RedirectConfig {}),
+        http.Client.Decompress(16_777_216),
+        hemo.live.Http.LiveAuto(cookie_file),
+        hemo.live.Clock.Live,
+        hemo.core.Cache.Memory(),
+        hemo.live.Retry.Live(hemo.core.RetryPolicy {}),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(options.locale),
+    } {
+        if is_scodoc_command(options.command) {
+            run_live_scodoc_session(hemo.scodoc.Config { base_url }, options)?
+        } else {
+            run_live_moodle_session(hemo.moodle.Config { base_url }, options)?
+        }
+    }
+}
+
+priv fn create_cookie_session_file() -> (str, str) needs {
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Random,
+} fails { hemo.core.Error } {
+    let tmp_root = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    let raw_bytes = try {
+        std.sys.Random.bytes(12)?
+    } catch {
+        err => fail hemo.core.Error.transport("failed to generate session id: ${err}")
+    }
+    let hex_id = bytes_to_hex(raw_bytes)
+    let dir = std.path.join(tmp_root, "hemo-tls-${hex_id}")
+    try {
+        std.sys.Fs.create_dir_mode(dir, 448)?
+    } catch {
+        err => fail hemo.core.Error.transport("failed to create private session dir: ${err}")
+    }
+    let file = std.path.join(dir, "cookies.txt")
+    (dir, file)
+}
+
+priv fn cleanup_cookie_session(dir: str, file: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.remove(file)
+    let _ = try std.sys.Fs.remove(dir)
+}
+
+priv fn bytes_to_hex(bytes: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(bytes.len() * 2)
+    for b in bytes {
+        out.push_byte(hex_lower((b >> 4) & 0x0f))
+        out.push_byte(hex_lower(b & 0x0f))
+    }
+    out.to_str() ?? "session"
+}
+
+priv fn hex_lower(nibble: u8) -> u8 {
+    if nibble < 10 { '0' + nibble } else { 'a' + (nibble - 10) }
+}
+
+priv fn init_cookie_jar() -> Shared<Mutex<http.CookieJar>> needs { std.sys.Random } fails { hemo.core.Error } {
+    let raw_jar = try {
+        http.CookieJar.new()?
+    } catch {
+        std.sys.IoError { .. } => fail hemo.core.Error.transport("failed to initialize cookie jar")
+    }
+    Shared.new_mutex(move raw_jar)
+}
+
+// ---------------------------------------------------------------------------
+// Live ScoDoc_Notes / Passerelle session (instance-agnostic CAS / Bearer / Cookie)
+// ---------------------------------------------------------------------------
+
+priv fn run_live_scodoc_session(
+    scodoc_cfg: hemo.scodoc.Config,
+    options: CliOptions,
+) -> str needs {
+    std.sys.Env,
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    if options.command is .ScodocProbe {
+        return provide { hemo.live.Auth.Anonymous } {
+            dispatch_scodoc_command(scodoc_cfg, options, .CliLiveComplete)?
+        }
+    }
+    if std.sys.Env.var("HEMO_SCODOC_TOKEN") is .Some(token) && !token.is_empty() {
+        return run_scodoc_with_static(scodoc_cfg, .BearerToken, token, options)?
+    }
+    if std.sys.Env.var("HEMO_SCODOC_COOKIE") is .Some(cookie) && !cookie.is_empty() {
+        return run_scodoc_with_static(scodoc_cfg, .CookieJar, cookie, options)?
+    }
+    let user_opt = std.sys.Env.var("HEMO_CAS_USER")
+    let pass_opt = std.sys.Env.var("HEMO_CAS_PASS")
+    if user_opt is .Some(username) && pass_opt is .Some(password) && !username.is_empty() {
+        return run_scodoc_with_cas(scodoc_cfg, username, password, options)?
+    }
+    fail hemo.core.Error.auth_required("set HEMO_CAS_USER + HEMO_CAS_PASS, HEMO_SCODOC_TOKEN, or HEMO_SCODOC_COOKIE")
+}
+
+priv fn run_scodoc_with_static(
+    scodoc_cfg: hemo.scodoc.Config,
+    kind: hemo.core.AuthKind,
+    secret: str,
+    options: CliOptions,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let session = hemo.core.AuthSession {
+        service_id: "scodoc",
+        kind,
+        token: secret.clone(),
+        expires_at_ms: std.u64.MAX,
+    }
+    provide { hemo.live.Auth.Static(move session) } {
+        dispatch_scodoc_command(scodoc_cfg, options, .CliLiveComplete)?
+    }
+}
+
+priv fn run_scodoc_with_cas(
+    scodoc_cfg: hemo.scodoc.Config,
+    username: str,
+    password: str,
+    options: CliOptions,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    if hemo.scodoc.discover_auth_redirect(scodoc_cfg)? is .Some(auth_url) {
+        let _ = hemo.live.perform_cas_login(auth_url, username, password)?
+    }
+    provide { hemo.live.Auth.Anonymous } {
+        dispatch_scodoc_command(scodoc_cfg, options, .CliLiveComplete)?
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Live Moodle session (instance-agnostic Token or CAS -> AJAX)
+// ---------------------------------------------------------------------------
+
+priv fn run_live_moodle_session(
+    base_cfg: hemo.moodle.Config,
+    options: CliOptions,
+) -> str needs {
+    std.sys.Env,
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    if options.command is .MoodlePublicConfig {
+        return provide { hemo.live.Auth.Anonymous } {
+            dispatch_moodle_command(base_cfg, options, .CliLiveComplete)?
+        }
+    }
+    if std.sys.Env.var("HEMO_MOODLE_TOKEN") is .Some(token) && !token.is_empty() {
+        return run_moodle_with_token(base_cfg, token, options)?
+    }
+    let user_opt = std.sys.Env.var("HEMO_CAS_USER")
+    let pass_opt = std.sys.Env.var("HEMO_CAS_PASS")
+    if user_opt is .Some(username) && pass_opt is .Some(password) && !username.is_empty() {
+        return run_moodle_with_cas(base_cfg, username, password, options)?
+    }
+    fail hemo.core.Error.auth_required("set HEMO_MOODLE_TOKEN or HEMO_CAS_USER + HEMO_CAS_PASS")
+}
+
+priv fn run_moodle_with_token(
+    base_cfg: hemo.moodle.Config,
+    token: str,
+    options: CliOptions,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let session = hemo.core.AuthSession {
+        service_id: "moodle",
+        kind: .BearerToken,
+        token: token.clone(),
+        expires_at_ms: std.u64.MAX,
+    }
+    provide { hemo.live.Auth.Static(move session) } {
+        dispatch_moodle_command(base_cfg, options, .CliLiveComplete)?
+    }
+}
+
+priv fn run_moodle_with_cas(
+    base_cfg: hemo.moodle.Config,
+    username: str,
+    password: str,
+    options: CliOptions,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let pub_cfg = hemo.moodle.get_public_config(base_cfg)?
+    let cas_url = pub_cfg.cas_login_url ?? "${base_cfg.base_url}/login/index.php?authCAS=CAS"
+    let landed_html = hemo.live.perform_cas_login(cas_url, username, password)?
+    let .Some(sesskey) = hemo.live.extract_moodle_sesskey(landed_html) else {
+        fail hemo.core.Error.cas_rejected("authenticated page did not expose Moodle sesskey")
+    }
+    let ajax_cfg = hemo.moodle.Config {
+        base_url: base_cfg.base_url.clone(),
+        transport: .Ajax,
+        sesskey,
+    }
+    provide { hemo.live.Auth.Anonymous } {
+        dispatch_moodle_command(ajax_cfg, options, .CliLiveComplete)?
+    }
+}
+
+priv fn resolve_live_url(options: CliOptions) -> str needs { std.sys.Env } fails { hemo.core.Error } {
+    if !options.base_url.is_empty() {
+        return options.base_url.clone()
+    }
+    let env_name = if is_scodoc_command(options.command) {
+        "HEMO_SCODOC_URL"
+    } else {
+        "HEMO_MOODLE_URL"
+    }
+    if std.sys.Env.var(env_name) is .Some(env_url) && !env_url.is_empty() {
+        return env_url
+    }
+    fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, "--url or ${env_name} is required with --live")
+}

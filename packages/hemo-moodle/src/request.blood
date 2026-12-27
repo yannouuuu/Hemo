@@ -1,0 +1,151 @@
+/// Request query builder hiding Moodle's verbose `wsfunction` REST encoding
+/// (`wsfunction=...&moodlewsrestformat=json`, indexed arrays like
+/// `courseids[0]=101`, and `criteria[0][key]=...&criteria[0][value]=...`).
+/// Auth tokens are never placed in URLs; they flow through `hemo.core.Auth`.
+namespace hemo.moodle
+
+/// Single key/value query parameter pair.
+@derive(Eq, Show)
+pub struct QueryParam {
+    pub key: str
+    pub value: str
+}
+
+/// Composable builder for Moodle REST `server.php` query strings.
+@derive(Eq, Show)
+pub struct QueryBuilder {
+    priv wsfunction: str
+    priv params: Vec<QueryParam>
+}
+
+/// Starts a query targeting a Moodle webservice function (e.g. `core_webservice_get_site_info`).
+pub fn QueryBuilder.new(wsfunction: str) -> QueryBuilder {
+    QueryBuilder { wsfunction: wsfunction.clone(), params: [] }
+}
+
+/// Appends a single string parameter.
+pub fn QueryBuilder.param(move qb: QueryBuilder, key: str, value: str) -> QueryBuilder {
+    qb.params.push(QueryParam { key: key.clone(), value: value.clone() })
+    qb
+}
+
+/// Appends a single unsigned integer parameter.
+pub fn QueryBuilder.param_u64(move qb: QueryBuilder, key: str, value: u64) -> QueryBuilder {
+    qb.params.push(QueryParam { key: key.clone(), value: "${value}" })
+    qb
+}
+
+/// Appends an indexed unsigned integer array (`name[0]=...&name[1]=...`).
+pub fn QueryBuilder.indexed_u64(
+    move qb: QueryBuilder,
+    name: str,
+    values: [u64],
+) -> QueryBuilder {
+    for i in 0..values.len() {
+        qb.params.push(QueryParam {
+            key: "${name}[${i}]",
+            value: "${values[i]}",
+        })
+    }
+    qb
+}
+
+/// Appends an indexed string array (`name[0]=...&name[1]=...`).
+pub fn QueryBuilder.indexed_str(
+    move qb: QueryBuilder,
+    name: str,
+    values: [str],
+) -> QueryBuilder {
+    for i in 0..values.len() {
+        qb.params.push(QueryParam {
+            key: "${name}[${i}]",
+            value: values[i].clone(),
+        })
+    }
+    qb
+}
+
+/// Appends Moodle's nested criteria pairs:
+/// `criteria[0][key]=k&criteria[0][value]=v`.
+pub fn QueryBuilder.criteria(
+    move qb: QueryBuilder,
+    pairs: [QueryParam],
+) -> QueryBuilder {
+    for i in 0..pairs.len() {
+        qb.params.push(QueryParam {
+            key: "criteria[${i}][key]",
+            value: pairs[i].key.clone(),
+        })
+        qb.params.push(QueryParam {
+            key: "criteria[${i}][value]",
+            value: pairs[i].value.clone(),
+        })
+    }
+    qb
+}
+
+/// Encodes all parameters into a canonical form-urlencoded query string.
+pub fn QueryBuilder.build_query(qb: QueryBuilder) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("wsfunction=")
+    out.push_str(percent_encode(qb.wsfunction))
+    out.push_str("&moodlewsrestformat=json")
+    for p in qb.params {
+        out.push_byte('&')
+        out.push_str(p.key)
+        out.push_byte('=')
+        out.push_str(percent_encode(p.value))
+    }
+    out.to_str() ?? ""
+}
+
+/// Builds the complete `webservice/rest/server.php?...` URL for `config`.
+pub fn QueryBuilder.build_url(qb: QueryBuilder, config: Config) -> str {
+    let base = strip_trailing_slash(config.base_url)
+    let query = qb.build_query()
+    "${base}/webservice/rest/server.php?${query}"
+}
+
+/// Percent-encodes a query parameter value according to RFC 3986 unreserved
+/// characters (`A-Z`, `a-z`, `0-9`, `-`, `_`, `.`, `~`).
+pub fn percent_encode(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if is_unreserved_byte(b) {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex_upper((b >> 4) & 0x0f))
+            out.push_byte(hex_upper(b & 0x0f))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn is_unreserved_byte(b: u8) -> bool {
+    (b >= 'A' && b <= 'Z')
+        || (b >= 'a' && b <= 'z')
+        || (b >= '0' && b <= '9')
+        || b == '-'
+        || b == '_'
+        || b == '.'
+        || b == '~'
+}
+
+priv fn hex_upper(nibble: u8) -> u8 {
+    if nibble < 10 {
+        '0' + nibble
+    } else {
+        'A' + (nibble - 10)
+    }
+}
+
+priv fn strip_trailing_slash(url: str) -> str {
+    if url.ends_with("/") && url.len() > 1 {
+        let trimmed: view str = url[0..(url.len() - 1)]
+        trimmed.to_owned()
+    } else {
+        url.clone()
+    }
+}

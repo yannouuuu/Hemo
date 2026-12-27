@@ -1,0 +1,61 @@
+{
+  "auth": {
+    "session": "20250042",
+    "statut": 10
+  },
+  "config": {
+    "name": "Camille",
+    "statut": 10,
+    "passerelle_version": "8:0:1",
+    "afficher_absences": true,
+    "autoriser_justificatifs": true,
+    "releve_PDF": true,
+    "histogramme": true
+  },
+  "semestres": [
+    {
+      "formsemestre_id": 140,
+      "semestre_id": 1,
+      "titre": "BUT Informatique - Semestre 1",
+      "annee_scolaire": "2024-2025"
+    },
+    {
+      "formsemestre_id": 141,
+      "semestre_id": 2,
+      "titre": "BUT Informatique - Semestre 2",
+      "annee_scolaire": "2024-2025"
+    },
+    {
+      "formsemestre_id": 142,
+      "semestre_id": 3,
+      "titre": "BUT Informatique - Semestre 3",
+      "annee_scolaire": "2025-2026"
+    }
+  ],
+  "relevé": {
+    "type": "BUT",
+    "publie": true,
+    "etudiant": {
+      "civilite": "F",
+      "nom": "EXEMPLE",
+      "prenom": "Camille",
+      "code_nip": "20250042",
+      "code_ine": "0000000000A",
+      "dept_acronym": "INFO"
+    },
+    "formation": { "titre": "BUT Informatique (Synthetic)" },
+    "semestre": {
+      "numero": 3,
+      "inscription": "2025-09-01",
+      "notes": { "value": "15.10", "min": "8.20", "moy": "12.90", "max": "18.10" },
+      "rang": { "value": 5, "total": 62 },
+      "ECTS": { "acquis": 30, "total": 30 },
+      "absences": { "injustifie": 1.5, "total": 3.5, "metrique": "Heure(s)" }
+    },
+    "ues": {},
+    "ues_capitalisees": {},
+    "ressources": {},
+    "saes": {}
+  },
+  "absences": {}
+}

@@ -10,6 +10,7 @@ pub enum ErrorKind {
     HttpStatus
     AuthRequired
     AuthExpired
+    AccessDenied
     CasRejected
     Parse
     Fixture
@@ -43,6 +44,11 @@ pub fn Error.auth_required(detail: str) -> Error {
 /// Constructs an error when an existing session is no longer accepted.
 pub fn Error.auth_expired(detail: str) -> Error {
     Error { kind: .AuthExpired, message_key: .ErrorAuthExpired, detail: detail.clone() }
+}
+
+/// Constructs an error when the authenticated user lacks permission for a resource.
+pub fn Error.access_denied(detail: str) -> Error {
+    Error { kind: .AccessDenied, message_key: .ErrorAccessDenied, detail: detail.clone() }
 }
 
 /// Constructs an error when CAS ticket negotiation fails.
