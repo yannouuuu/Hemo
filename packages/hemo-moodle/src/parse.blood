@@ -1,19 +1,31 @@
-/// Pure JSON parsers converting Moodle's legacy REST payloads into clean
-/// `hemo.moodle` domain types. Also translates Moodle's HTTP-200 exception
-/// objects into typed `hemo.core.Error` values.
+/// Pure JSON parsers converting Moodle's legacy REST payloads into normalized
+/// `hemo.moodle` domain types. Contains zero I/O or ambient effects.
 namespace hemo.moodle
 
-/// Inspects a parsed JSON root for Moodle's `{"exception": ..., "errorcode": ...}`
-/// error envelope (delegates to `errors.blood`).
-pub fn check_moodle_exception(root: std.json.DocNode) fails { hemo.core.Error } {
+/// Parses `core_webservice_get_site_info` into `MoodleUser`.
+pub fn parse_site_info(raw_json: str) -> MoodleUser fails { hemo.core.Error } {
+    let doc = parse_doc(raw_json)?
+    let root = doc.root()
     check_exception(root)?
+    if !root.is_object() {
+        fail hemo.core.Error.parse("expected Moodle site info JSON object")
+    }
+    MoodleUser {
+        id: require_u64(root, "userid")?,
+        username: require_str(root, "username")?,
+        full_name: opt_str(root, "fullname") ?? "",
+        site_name: opt_str(root, "sitename") ?? "",
+        site_url: opt_str(root, "siteurl") ?? "",
+        lang: opt_str(root, "lang") ?? "en",
+        moodle_release: opt_str(root, "release") ?? "",
+    }
 }
 
 /// Parses `core_enrol_get_users_courses` JSON into `Vec<Course>`.
 pub fn parse_courses(raw_json: str) -> Vec<Course> fails { hemo.core.Error } {
     let doc = parse_doc(raw_json)?
     let root = doc.root()
-    check_moodle_exception(root)?
+    check_exception(root)?
     if !root.is_array() {
         fail hemo.core.Error.parse("expected Moodle courses JSON array")
     }
@@ -21,26 +33,61 @@ pub fn parse_courses(raw_json: str) -> Vec<Course> fails { hemo.core.Error } {
     let out: Vec<Course> = []
     let it = root.elems()
     while it.next(root) is .Some(node) {
-        let progress = parse_optional_percent(node, "progress")?
-        let visible = parse_moodle_bool(node, "visible")?
         out.push(Course {
             id: require_u64(node, "id")?,
             short_name: require_str(node, "shortname")?,
             full_name: require_str(node, "fullname")?,
             category: opt_str(node, "categoryname") ?? "",
-            progress_percent: progress,
-            visible,
+            summary: opt_str(node, "summary") ?? "",
+            start_timestamp: opt_nonzero_u64(node, "startdate"),
+            end_timestamp: opt_nonzero_u64(node, "enddate"),
+            progress_percent: parse_optional_percent(node, "progress")?,
+            visible: parse_moodle_bool(node, "visible")?,
         })
     }
     out
 }
 
-/// Flattens `mod_assign_get_assignments` nested `courses[].assignments[]` into
-/// a flat `Vec<Assignment>`.
-pub fn parse_assignments(raw_json: str) -> Vec<Assignment> fails { hemo.core.Error } {
+/// Parses `core_course_get_contents` into structured `Vec<CourseSection>` values,
+/// preserving module kinds (`Resource`, `Url`, `Folder`, `Assignment`, `Quiz`,
+/// `Forum`, `Other`) and file attachments.
+pub fn parse_course_contents(raw_json: str) -> Vec<CourseSection> fails { hemo.core.Error } {
     let doc = parse_doc(raw_json)?
     let root = doc.root()
-    check_moodle_exception(root)?
+    check_exception(root)?
+    if !root.is_array() {
+        fail hemo.core.Error.parse("expected Moodle course sections JSON array")
+    }
+
+    let out: Vec<CourseSection> = []
+    let s_it = root.elems()
+    let fallback_pos: u32 = 0
+    while s_it.next(root) is .Some(section) {
+        let pos = parse_section_position(section, fallback_pos)?
+        let items = parse_section_modules(section)?
+        out.push(CourseSection {
+            id: opt_u64(section, "id") ?? pos.to_u64(),
+            position: pos,
+            name: opt_str(section, "name") ?? "",
+            summary: opt_str(section, "summary") ?? "",
+            visible: parse_moodle_bool(section, "visible")?,
+            items,
+        })
+        fallback_pos += 1
+    }
+    out
+}
+
+/// Flattens `mod_assign_get_assignments` nested `courses[].assignments[]` into
+/// `Vec<Assignment>`. Uses `now_timestamp` (Unix seconds) to compute `is_late`
+/// when the payload omits an explicit `late` flag.
+pub fn parse_assignments(
+    raw_json: str,
+    now_timestamp: u64,
+) -> Vec<Assignment> fails { hemo.core.Error } {
+    let doc = parse_doc(raw_json)?
+    let root = doc.root()
+    check_exception(root)?
 
     let courses_node = require_field(root, "courses")?
     if !courses_node.is_array() {
@@ -59,55 +106,34 @@ pub fn parse_assignments(raw_json: str) -> Vec<Assignment> fails { hemo.core.Err
         }
         let a_it = assign_node.elems()
         while a_it.next(assign_node) is .Some(node) {
-            let raw_due = opt_u64(node, "duedate") ?? 0
-            let due_timestamp: Option<u64> = if raw_due == 0 { .None } else { .Some(raw_due) }
+            let due_timestamp = opt_nonzero_u64(node, "duedate")
             let raw_state = opt_str(node, "submission_status") ?? "new"
+            let state = parse_submission_state(raw_state)
+            let is_late = compute_late_flag(node, due_timestamp, state, now_timestamp)?
             out.push(Assignment {
                 id: require_u64(node, "id")?,
                 course_id,
                 name: require_str(node, "name")?,
                 due_timestamp,
                 max_grade: opt_f64(node, "grade") ?? 20.0,
-                state: parse_submission_state(raw_state),
+                state,
+                is_late,
             })
         }
     }
     out
 }
 
-/// Flattens `core_course_get_contents` (`sections[].modules[].contents[]`) into
-/// a flat `Vec<CourseFile>` carrying each file's originating section name.
-pub fn parse_course_files(raw_json: str) -> Vec<CourseFile> fails { hemo.core.Error } {
-    let doc = parse_doc(raw_json)?
-    let root = doc.root()
-    check_moodle_exception(root)?
-    if !root.is_array() {
-        fail hemo.core.Error.parse("expected Moodle course sections array")
-    }
-
-    let out: Vec<CourseFile> = []
-    let s_it = root.elems()
-    while s_it.next(root) is .Some(section) {
-        let section_name = opt_str(section, "name") ?? ""
-        let .Some(modules) = section.get("modules") else {
-            continue
-        }
-        if !modules.is_array() {
-            continue
-        }
-        append_section_files(mut out, modules, section_name)?
-    }
-    out
-}
-
 /// Parses `mod_forum_get_forum_discussions` into `Vec<Announcement>`.
+/// Prefers each discussion's `courseid` field when present, falling back to
+/// `default_course_id`.
 pub fn parse_announcements(
-    course_id: u64,
+    default_course_id: u64,
     raw_json: str,
 ) -> Vec<Announcement> fails { hemo.core.Error } {
     let doc = parse_doc(raw_json)?
     let root = doc.root()
-    check_moodle_exception(root)?
+    check_exception(root)?
 
     let list = require_field(root, "discussions")?
     if !list.is_array() {
@@ -119,7 +145,7 @@ pub fn parse_announcements(
     while it.next(list) is .Some(node) {
         out.push(Announcement {
             id: require_u64(node, "id")?,
-            course_id,
+            course_id: opt_u64(node, "courseid") ?? default_course_id,
             title: require_str(node, "name")?,
             author_alias: opt_str(node, "userfullname") ?? "unknown",
             posted_timestamp: require_u64(node, "created")?,
@@ -129,33 +155,99 @@ pub fn parse_announcements(
     out
 }
 
+/// Flattens file attachments across structured `CourseSection` values.
+pub fn flatten_files(sections: [CourseSection]) -> Vec<CourseFile> {
+    let out: Vec<CourseFile> = []
+    for section in sections {
+        for item in section.items {
+            for file in item.files {
+                out.push(CourseFile {
+                    name: file.name.clone(),
+                    section_name: section.name.clone(),
+                    mime_type: file.mime_type.clone(),
+                    size_bytes: file.size_bytes,
+                    path: file.path.clone(),
+                })
+            }
+        }
+    }
+    out
+}
+
+/// Flattens `core_course_get_contents` directly into `Vec<CourseFile>`.
+pub fn parse_course_files(raw_json: str) -> Vec<CourseFile> fails { hemo.core.Error } {
+    let sections = parse_course_contents(raw_json)?
+    flatten_files(sections)
+}
+
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-priv fn append_section_files(
-    mut out: Vec<CourseFile>,
-    modules: std.json.DocNode,
-    section_name: str,
-) fails { hemo.core.Error } {
+priv fn parse_section_modules(
+    section: std.json.DocNode,
+) -> Vec<ModuleItem> fails { hemo.core.Error } {
+    let out: Vec<ModuleItem> = []
+    let .Some(modules) = section.get("modules") else {
+        return out
+    }
+    if !modules.is_array() {
+        fail hemo.core.Error.parse("expected 'modules' array in Moodle section")
+    }
     let m_it = modules.elems()
-    while m_it.next(modules) is .Some(module_node) {
-        let .Some(contents) = module_node.get("contents") else {
-            continue
-        }
-        if !contents.is_array() {
-            continue
-        }
-        let f_it = contents.elems()
-        while f_it.next(contents) is .Some(file_node) {
-            out.push(CourseFile {
-                name: require_str(file_node, "filename")?,
-                section_name: section_name.clone(),
-                mime_type: opt_str(file_node, "mimetype") ?? "application/octet-stream",
-                size_bytes: opt_u64(file_node, "filesize") ?? 0,
-                path: opt_str(file_node, "filepath") ?? "/",
-            })
-        }
+    while m_it.next(modules) is .Some(node) {
+        let modname = opt_str(node, "modname") ?? ""
+        let files = parse_module_files(node)?
+        out.push(ModuleItem {
+            id: require_u64(node, "id")?,
+            name: require_str(node, "name")?,
+            kind: parse_module_kind(modname),
+            url: opt_str(node, "url"),
+            visible: parse_moodle_bool(node, "visible")?,
+            files,
+        })
+    }
+    out
+}
+
+priv fn parse_module_files(
+    module_node: std.json.DocNode,
+) -> Vec<FileAttachment> fails { hemo.core.Error } {
+    let out: Vec<FileAttachment> = []
+    let .Some(contents) = module_node.get("contents") else {
+        return out
+    }
+    if !contents.is_array() {
+        return out
+    }
+    let f_it = contents.elems()
+    while f_it.next(contents) is .Some(file_node) {
+        out.push(FileAttachment {
+            name: require_str(file_node, "filename")?,
+            mime_type: opt_str(file_node, "mimetype") ?? "application/octet-stream",
+            size_bytes: opt_u64(file_node, "filesize") ?? 0,
+            path: opt_str(file_node, "filepath") ?? "/",
+            url: opt_str(file_node, "fileurl"),
+        })
+    }
+    out
+}
+
+priv fn parse_module_kind(modname: str) -> ModuleKind {
+    if modname == "resource" {
+        .Resource
+    } else if modname == "url" {
+        .Url
+    } else if modname == "folder" {
+        .Folder
+    } else if modname == "assign" {
+        .Assignment
+    } else if modname == "quiz" {
+        .Quiz
+    } else if modname == "forum" {
+        .Forum
+    } else {
+        .Other
     }
 }
 
@@ -171,9 +263,44 @@ priv fn parse_submission_state(raw: str) -> SubmissionState {
     }
 }
 
+priv fn compute_late_flag(
+    node: std.json.DocNode,
+    due_timestamp: Option<u64>,
+    state: SubmissionState,
+    now_timestamp: u64,
+) -> bool fails { hemo.core.Error } {
+    if node.get("late") is .Some(child) {
+        if !child.is_null() {
+            return parse_moodle_bool(node, "late")?
+        }
+    }
+    if due_timestamp is .Some(due) {
+        let pending = state is .NotSubmitted | .Draft
+        pending && now_timestamp > due
+    } else {
+        false
+    }
+}
+
+priv fn parse_section_position(
+    section: std.json.DocNode,
+    fallback: u32,
+) -> u32 fails { hemo.core.Error } {
+    let .Some(val) = opt_u64(section, "section") else {
+        return fallback
+    }
+    if val > std.u32.MAX_U64 {
+        fail hemo.core.Error.parse("section position overflow")
+    }
+    val.to_u32()
+}
+
 /// Moodle encodes booleans inconsistently as `0`/`1` integers or JSON booleans.
 priv fn parse_moodle_bool(node: std.json.DocNode, key: str) -> bool fails { hemo.core.Error } {
     let .Some(child) = node.get(key) else {
+        return true
+    }
+    if child.is_null() {
         return true
     }
     if child.as_bool() is .Some(flag) {
@@ -249,6 +376,14 @@ priv fn opt_str(node: std.json.DocNode, key: str) -> Option<str> {
 priv fn opt_u64(node: std.json.DocNode, key: str) -> Option<u64> {
     if node.get(key) is .Some(child) {
         child.as_u64()
+    } else {
+        .None
+    }
+}
+
+priv fn opt_nonzero_u64(node: std.json.DocNode, key: str) -> Option<u64> {
+    if opt_u64(node, key) is .Some(value) && value > 0 {
+        .Some(value)
     } else {
         .None
     }
