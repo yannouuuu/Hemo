@@ -1,106 +1,176 @@
-<p><a href="README.md">English</a> | <strong>Français</strong></p>
+<div align="center">
 
-# Hemo
+<br>
 
-Une boîte à outils API universitaire modulaire et pilotée par effets algébriques, écrite **100 % en Blood**, pour les services universitaires (**Scodoc_Notes** et **Moodle**) — prenant en charge à la fois les **requêtes HTTPS/TLS 1.3 + SSO CAS en direct** via la pile `http` native de Blood et des **handlers simulés déterministes** pour les tests hors-ligne.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hemo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hemo-light.svg">
+  <img alt="Hemo" src="docs/assets/hemo-light.svg" width="180">
+</picture>
+
+<br>
+
+**Les API universitaires, épurées et 100 % en Blood.**
+
+Clients modulaires pilotés par effets algébriques pour **Scodoc_Notes** et **Moodle** — exécutables à l'identique en TLS 1.3 + SSO CAS natif Blood ou sur mocks déterministes hors-ligne.
+
+<br>
+
+[![CI](https://img.shields.io/github/actions/workflow/status/yannouuuu/Hemo/ci.yml?branch=main&style=flat-square&label=CI&color=111111&labelColor=e5e5e5)](https://github.com/yannouuuu/Hemo/actions/workflows/ci.yml)
+[![Blood](https://img.shields.io/badge/Blood-0.0.24-111111?style=flat-square&labelColor=e5e5e5)](https://github.com/anomalyco/blood)
+[![i18n](https://img.shields.io/badge/i18n-EN%20%7C%20FR-111111?style=flat-square&labelColor=e5e5e5)](packages/hemo-core/src/i18n.blood)
+[![Licence](https://img.shields.io/badge/licence-MIT-111111?style=flat-square&labelColor=e5e5e5)](LICENSE)
+
+<br>
+
+[Démarrage rapide](#démarrage-rapide) · [Architecture](#architecture) · [Modules](#modules) · [Référence CLI](#référence-cli) · [Docs](docs/architecture.md)
+
+[English](README.md) · **Français**
+
+</div>
+
+---
+
+## Pourquoi Hemo
+
+- **Un seul client, n'importe quel transport.** Les modules métier (`hemo-scodoc`, `hemo-moodle`) restent purs (`caps: []`) et déclarent HTTP, auth, cache, retry, horloge, logs et i18n via les effets algébriques de Blood. Passez de `hemo.live.Http.Live` à `hemo.core.Http.Mock` dans un seul bloc `provide`.
+- **Zéro bruit des API legacy.** Masque les notes mixtes `"~"`/`"15.42"` de ScoDoc ainsi que les tableaux `wsfunction`, exceptions HTTP 200 et enveloppes AJAX CAS (`lib/ajax/service.php`) de Moodle derrière des types `@derive(Eq, Show, std.Json)` stricts.
+- **100 % Blood, pensé pour grandir.** TLS 1.3 natif, `CookieJar`, connexion Apereo CAS et i18n EN/FR — aucun runtime externe. N'importez que le package dont vous avez besoin.
+
+```rust
+let moodle = hemo.moodle.Config { base_url: "https://moodle.example.edu" }
+
+provide {
+    http.DnsLookup,
+    http.Client.Live,
+    http.Client.Cookies(jar),
+    http.Client.Redirects(http.RedirectConfig {}),
+    http.Client.Decompress(16_777_216),
+    hemo.live.Http.Live,
+    hemo.live.Clock.Live,
+    hemo.core.Cache.Memory(),
+    hemo.live.Retry.Live(hemo.core.RetryPolicy {}),
+    hemo.core.Logger.Memory(),
+    hemo.core.I18n.Catalog(.Fr),
+} {
+    let config = hemo.moodle.get_public_config(moodle)?
+    let courses = hemo.moodle.get_courses(moodle)?
+}
+```
+
+---
 
 ## Architecture
 
-```text
-hemo/
-├── workspace.blood              # Manifeste du workspace Blood et autorisations de capacités
-├── package.lock                 # Dépendances Blood verrouillées (http, tls, schedule)
-├── blood-lint.json              # Règles de lint strictes du lexique Blood
-├── packages/
-│   ├── hemo-core/               # Effets algébriques, erreurs typées, CAS, i18n (EN/FR), mocks (caps: [])
-│   ├── hemo-scodoc/             # Types normalisés Scodoc_Notes, parseurs purs & client par effets (caps: [])
-│   ├── hemo-moodle/             # Moodle REST + AJAX/CAS, encodeur de paramètres, erreurs & client (caps: [])
-│   ├── hemo-live/               # Couches HTTPS/TLS 1.3 natives Blood, CookieJar, redirections & login CAS
-│   └── hemo-cli/                # CLI JSON EN/FR exécutant `--live` HTTPS ou les fixtures simulées
-├── fixtures/
-│   ├── scodoc/                  # Fixtures JSON Scodoc_Notes anonymisées
-│   └── moodle/                  # Fixtures JSON Moodle REST & AJAX anonymisées
-├── docs/
-│   ├── architecture.md          # Câblage des effets, couches live vs. mock & choix d'architecture
-│   └── adding-a-service.md      # Guide pour ajouter un nouveau service universitaire
-└── site/                        # Page d'accueil Bento monochrome minimale (HTML/CSS statique, EN | FR)
+```mermaid
+graph TD
+    Core["hemo-core<br/>Effets · Erreurs · CAS · i18n EN/FR · Mocks"]
+    ScoDoc["hemo-scodoc<br/>UE · Ressources · SAÉ · Notes · Absences"]
+    Moodle["hemo-moodle<br/>REST & AJAX/CAS · Cours · Sections · Devoirs"]
+    Live["hemo-live<br/>HTTP Blood · TLS 1.3 · CookieJar · Apereo CAS"]
+    CLI["hemo-cli<br/>CLI JSON localisée (--live / hors-ligne)"]
+
+    Core --> ScoDoc
+    Core --> Moodle
+    Core --> Live
+    ScoDoc --> CLI
+    Moodle --> CLI
+    Live --> CLI
 ```
+
+---
 
 ## Modules
 
 | Package | Dépendances | Rôle |
 |---|---|---|
-| [`hemo-core`](packages/hemo-core/) | `std` uniquement | Effets algébriques agnostiques (`Http`, `Auth`, `Cache`, `Retry`, `Clock`, `Logger`, `I18n`), type `Error`, flux CAS, catalogues EN/FR, handlers mock réutilisables et chargeur de fixtures |
-| [`hemo-scodoc`](packages/hemo-scodoc/) | `hemo-core` | Types stricts normalisés (`SemesterSummary`, `Bulletin`, `TeachingUnit`, `ModuleSummary`, `Evaluation`, `Rank`, `AbsenceReport`), parseurs JSON purs et client par effets |
-| [`hemo-moodle`](packages/hemo-moodle/) | `hemo-core` | Types ergonomiques (`PublicConfig`, `MoodleUser`, `Course`, `CourseSection`, `ModuleItem`, `FileAttachment`, `Assignment`, `Announcement`), encodeur `wsfunction`, transport REST + AJAX/CAS et mapping d'erreurs |
-| [`hemo-live`](packages/hemo-live/) | `hemo-core`, `http` | Couches transport 100 % Blood (`Http.Live`, `Clock.Live`, `Retry.Live`, `Auth.Static`, `Auth.Anonymous`) et connexion SSO Apereo CAS / extraction `sesskey` |
-| [`hemo-cli`](packages/hemo-cli/) | tous les packages | CLI JSON légère EN/FR branchée sur `hemo-live` (`--live`) ou sur les fixtures synthétiques |
+| **[`hemo-core`](packages/hemo-core/)** | `std` | Effets agnostiques (`Http`, `Auth`, `Cache`, `Retry`, `Clock`, `Logger`, `I18n`), `Error` typé, flux CAS, catalogues EN/FR et couches mock |
+| **[`hemo-scodoc`](packages/hemo-scodoc/)** | `hemo-core` | Types normalisés Scodoc_Notes (`SemesterSummary`, `Bulletin`, `TeachingUnit`, `AbsenceReport`), parseurs purs et client par effets |
+| **[`hemo-moodle`](packages/hemo-moodle/)** | `hemo-core` | Types ergonomiques Moodle (`PublicConfig`, `MoodleUser`, `Course`, `CourseSection`, `Assignment`, `Announcement`), `QueryBuilder`, REST + AJAX/CAS ([doc](packages/hemo-moodle/README.fr.md)) |
+| **[`hemo-live`](packages/hemo-live/)** | `hemo-core`, `http` | Couches 100 % Blood HTTPS/TLS 1.3, `CookieJar`, redirections et connexion Apereo CAS / extraction `sesskey` |
+| **[`hemo-cli`](packages/hemo-cli/)** | workspace | CLI JSON EN/FR exécutant des requêtes en direct (`--live`) ou des démos hors-ligne |
 
-Les consommateurs n'importent que les modules utiles (`hemo-core` + `hemo-scodoc` ou `hemo-core` + `hemo-moodle`, plus `hemo-live` pour exécuter des requêtes HTTPS réelles).
+---
 
 ## Démarrage rapide
 
-### Prérequis
+Nécessite **[Blood `0.0.24`](https://github.com/anomalyco/blood)** et **Clang 16+**.
 
-- **Blood `0.0.24`** installé depuis [`anomalyco/blood`](https://github.com/anomalyco/blood) (`blood --version`)
-- **Clang 16+** (Xcode Command Line Tools sur macOS Apple Silicon, ou Clang 16+ sur Linux)
-
-### Vérifier le workspace
+### 1. Installer et vérifier
 
 ```sh
 blood pkg fetch
-blood check
-blood lint
-blood test
+blood check && blood lint && blood test
 ```
 
-### Requêtes HTTPS en direct 100 % Blood (`--live`)
+### 2. Exécuter en direct via Blood HTTPS / TLS 1.3
 
 ```sh
-# Découverte publique d'un serveur Moodle en direct via Blood TLS 1.3
+# Découverte publique d'un serveur Moodle et détection CAS (sans identifiant)
 blood run hemo.cli.main -- moodle public-config --live --url https://moodle.example.edu --lang fr --logs
 
-# Requêtes authentifiées avec un jeton Web Services Moodle (mode REST)
+# Authentifié via SSO CAS universitaire (MoodleSession + sesskey AJAX)
 HEMO_MOODLE_URL="https://moodle.example.edu" \
-HEMO_MOODLE_TOKEN="<votre-jeton>" \
+HEMO_CAS_USER="<identifiant>" \
+HEMO_CAS_PASS="<mot-de-passe>" \
 blood run hemo.cli.main -- moodle courses --live --lang fr
 
-# Requêtes authentifiées via SSO CAS universitaire (mode AJAX + MoodleSession + sesskey)
+# Ou authentifié via jeton Web Services Moodle (REST)
 HEMO_MOODLE_URL="https://moodle.example.edu" \
-HEMO_CAS_USER="<votre-identifiant>" \
-HEMO_CAS_PASS="<votre-mot-de-passe>" \
+HEMO_MOODLE_TOKEN="<jeton>" \
 blood run hemo.cli.main -- moodle courses --live --lang fr
 ```
 
-### Démo simulée hors-ligne
+### 3. Exécuter hors-ligne sur les fixtures synthétiques
 
 ```sh
-# Afficher l'aide localisée (anglais par défaut, français avec --lang fr)
-blood run hemo.cli.main -- --help
-blood run hemo.cli.main -- --help --lang fr
-
-# Lancer la démo combinée ScoDoc + Moodle
 blood run hemo.cli.main -- demo --lang fr
-
-# Interroger chaque service simulé
 blood run hemo.cli.main -- scodoc bulletin --semester S3 --lang fr --logs
-blood run hemo.cli.main -- moodle site-info --lang fr
 blood run hemo.cli.main -- moodle contents --course 101 --lang fr
-blood run hemo.cli.main -- moodle assignments --course 101 --lang fr
-blood run hemo.cli.main -- moodle announcements --lang fr
 ```
 
-Définissez `HEMO_LANG=fr` dans votre environnement pour changer la langue par défaut de la CLI.
+---
 
-## Documentation
+## Référence CLI
 
-- [Architecture & câblage des effets (EN)](docs/architecture.md)
-- [Ajouter un nouveau service universitaire (EN)](docs/adding-a-service.md)
-- [Documentation `hemo-moodle`](packages/hemo-moodle/README.fr.md) ([EN](packages/hemo-moodle/README.md))
-- [Guide de contribution](CONTRIBUTING.fr.md) ([English version](CONTRIBUTING.md))
-- [Guide pour agents IA (EN)](AGENT.md)
-- [Page d'accueil statique monochrome](site/fr/index.html)
+<details>
+<summary>Toutes les commandes et options</summary>
 
-## Licence
+<br>
 
-Distribué sous [licence MIT](LICENSE).
+| Commande | Description |
+|---|---|
+| `demo` | Démo combinée ScoDoc + Moodle avec statistiques de cache |
+| `scodoc semesters` | Liste normalisée des semestres |
+| `scodoc bulletin [--semester S3]` | Relevé de notes UE, Ressources, SAÉ et rangs |
+| `scodoc absences [--semester S3]` | Bilan agrégé des absences |
+| `moodle public-config [--live --url ...]` | Capacités publiques du site et URL CAS |
+| `moodle site-info` | Profil utilisateur Moodle authentifié |
+| `moodle courses` | Cours inscrits (REST ou AJAX CAS) |
+| `moodle contents [--course 101]` | Sections, modules et pièces jointes structurées |
+| `moodle assignments [--course 101]` | Échéances, statuts de rendu et indicateurs de retard |
+| `moodle files [--course 101]` | Liste à plat des fichiers de cours |
+| `moodle announcements [--course 101]` | Annonces des forums de cours |
+
+**Options globales :** `--live`, `--url <url_base>`, `--lang <en|fr>` (ou `HEMO_LANG`), `--fixtures <dir>`, `--logs`, `--compact`, `-h` / `--help`.
+
+</details>
+
+---
+
+## Documentation et communauté
+
+| Ressource | Lien |
+|---|---|
+| Architecture et câblage des effets (EN) | [docs/architecture.md](docs/architecture.md) |
+| Ajouter un service universitaire (EN) | [docs/adding-a-service.md](docs/adding-a-service.md) |
+| Documentation `hemo-moodle` | [packages/hemo-moodle/README.fr.md](packages/hemo-moodle/README.fr.md) · [EN](packages/hemo-moodle/README.md) |
+| Guide de contribution | [CONTRIBUTING.fr.md](CONTRIBUTING.fr.md) · [EN](CONTRIBUTING.md) |
+| Guide pour agents IA (EN) | [AGENT.md](AGENT.md) |
+| Page d'accueil statique | [site/fr/index.html](site/fr/index.html) · [EN](site/index.html) |
+
+<br>
+
+<div align="center">
+  <sub>Licence MIT · 100 % Blood</sub>
+</div>
