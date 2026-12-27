@@ -33,6 +33,13 @@ jobs:
       - name: Show Blood version
         run: blood --version
 
+      - name: Verify hemo-core remains service-agnostic
+        run: |
+          if grep -qiE 'scodoc|moodle' packages/hemo-core/src/*.blood; then
+            echo "error: packages/hemo-core must contain zero ScoDoc or Moodle references" >&2
+            exit 1
+          fi
+
       - name: Type-check workspace
         run: blood check
 
