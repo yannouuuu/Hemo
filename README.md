@@ -68,6 +68,7 @@ graph TD
     ScoDoc["hemo-scodoc<br/>UE · Resources · SAÉ · Grades · Absences"]
     Moodle["hemo-moodle<br/>REST & AJAX/CAS · Courses · Sections · Deadlines"]
     Ent["hemo-ent<br/>Dashboard · Apps · News · Todos · Bookmarks · Spaces"]
+    Dir["hemo-directory<br/>University Registry · Presets (lille, ...)"]
     Live["hemo-live<br/>Blood HTTP · TLS 1.3/1.2 · CookieJar · Apereo CAS"]
     CLI["hemo-cli<br/>Localized JSON CLI (--live / offline)"]
 
@@ -75,9 +76,13 @@ graph TD
     Core --> Moodle
     Core --> Ent
     Core --> Live
+    ScoDoc --> Dir
+    Moodle --> Dir
+    Ent --> Dir
     ScoDoc --> CLI
     Moodle --> CLI
     Ent --> CLI
+    Dir --> CLI
     Live --> CLI
 ```
 
@@ -91,6 +96,7 @@ graph TD
 | **[`hemo-scodoc`](packages/hemo-scodoc/)** | `hemo-core` | Instance-agnostic ScoDoc_Notes / Passerelle client (`InitialSession`, BUT & DUT `Bulletin`, `TeachingUnit`, `AbsenceReport`, `SemesterHistograms`) ([docs](packages/hemo-scodoc/README.md)) |
 | **[`hemo-moodle`](packages/hemo-moodle/)** | `hemo-core` | Ergonomic Moodle types (`PublicConfig`, `MoodleUser`, `Course`, `CourseSection`, `Assignment`, `Announcement`), `QueryBuilder`, REST + AJAX/CAS transport ([docs](packages/hemo-moodle/README.md)) |
 | **[`hemo-ent`](packages/hemo-ent/)** | `hemo-core` | Multi-provider ENT client with automatic engine detection (`ProviderKind.Auto`), capability matrix (`ProviderCapabilities`), per-instance `EndpointPaths`, and isolated adapters (starting with `typo3` full read/write CRUD) ([docs](packages/hemo-ent/README.md)) |
+| **[`hemo-directory`](packages/hemo-directory/)** | `hemo-core`, services | Pure (`caps: []`) extensible university preset registry resolving short IDs like `"lille"` into ready-to-use `hemo-ent`, `hemo-moodle`, and `hemo-scodoc` configs ([docs](packages/hemo-directory/README.md)) |
 | **[`hemo-live`](packages/hemo-live/)** | `hemo-core`, `http` | Live 100% Blood HTTPS/TLS 1.3 (with automatic TLS 1.2 fallback for legacy servers), `CookieJar`, redirect middleware, and dynamic Apereo CAS SSO |
 | **[`hemo-cli`](packages/hemo-cli/)** | workspace | EN/FR JSON CLI running live university queries (`--live`) or offline synthetic demos |
 
@@ -109,39 +115,31 @@ blood check && blood lint && blood test
 
 ### 2. Run live over Blood HTTPS / CAS
 
+Use either a **university preset** (`-u lille` / `HEMO_UNIVERSITY=lille`) or any custom `--url`:
+
 ```sh
-# ENT portal public discovery & automatic engine/CAS detection (no credentials needed)
+# List built-in university presets
+blood run hemo.cli.main -- universities
+
+# Public discovery across ENT, Moodle & ScoDoc using just `-u lille` (no credentials needed)
+blood run hemo.cli.main -- ent probe --live -u lille
+blood run hemo.cli.main -- moodle public-config --live -u lille
+blood run hemo.cli.main -- scodoc probe --live -u lille
+
+# Authenticated ENT, ScoDoc, or Moodle via native Blood TLS 1.3 + CAS
+HEMO_UNIVERSITY="lille" HEMO_CAS_USER="<username>" HEMO_CAS_PASS="<password>" \
+  blood run hemo.cli.main -- ent dashboard --live --lang en
+
+HEMO_UNIVERSITY="lille" HEMO_CAS_USER="<username>" HEMO_CAS_PASS="<password>" \
+  blood run hemo.cli.main -- scodoc bulletin --live --lang en
+
+HEMO_UNIVERSITY="lille" HEMO_CAS_USER="<username>" HEMO_CAS_PASS="<password>" \
+  blood run hemo.cli.main -- moodle courses --live --lang en
+
+# Or point directly at any university URL (optional: --provider <auto|typo3>)
 blood run hemo.cli.main -- ent probe --live --url https://ent.example.edu
-
-# Authenticated ENT dashboard & full apps catalog via native Blood TLS 1.3 + CAS
-# (optional: --provider <auto|typo3> or HEMO_ENT_PROVIDER)
-HEMO_ENT_URL="https://ent.example.edu" \
-HEMO_CAS_USER="<username>" \
-HEMO_CAS_PASS="<password>" \
-blood run hemo.cli.main -- ent dashboard --live --lang en
-
-# ScoDoc_Notes / Passerelle SSO redirect discovery (no credentials needed)
-blood run hemo.cli.main -- scodoc probe --live --url https://bulletin.example.edu
-
-# Authenticated ScoDoc via dynamic CAS SSO (auto-picks latest semester)
-HEMO_SCODOC_URL="https://bulletin.example.edu" \
-HEMO_CAS_USER="<username>" \
-HEMO_CAS_PASS="<password>" \
-blood run hemo.cli.main -- scodoc bulletin --live --lang en
-
-# Public Moodle discovery & CAS detection (no credentials needed)
-blood run hemo.cli.main -- moodle public-config --live --url https://moodle.example.edu --logs
-
-# Authenticated Moodle via university CAS SSO (MoodleSession + sesskey AJAX)
-HEMO_MOODLE_URL="https://moodle.example.edu" \
-HEMO_CAS_USER="<username>" \
-HEMO_CAS_PASS="<password>" \
-blood run hemo.cli.main -- moodle courses --live --lang en
-
-# Or authenticated via Moodle Web Services token (REST)
-HEMO_MOODLE_URL="https://moodle.example.edu" \
-HEMO_MOODLE_TOKEN="<token>" \
-blood run hemo.cli.main -- moodle courses --live
+HEMO_MOODLE_URL="https://moodle.example.edu" HEMO_MOODLE_TOKEN="<token>" \
+  blood run hemo.cli.main -- moodle courses --live
 ```
 
 ### 3. Run offline against synthetic fixtures
@@ -163,7 +161,8 @@ blood run hemo.cli.main -- moodle contents --course 101
 
 | Command | Description |
 |---|---|
-| `demo` | Combined ScoDoc + Moodle mock showcase with cache stats |
+| `demo` | Combined ScoDoc + Moodle + ENT mock showcase with cache stats |
+| `universities [query]` | List or search built-in university presets (`lille`, etc.) as JSON |
 | `scodoc probe [--live --url ...]` | Discover Passerelle SSO/CAS redirect URL without credentials |
 | `scodoc init` | Bootstrap Passerelle session config, semesters & latest snapshot |
 | `scodoc semesters` | List normalized semesters |
@@ -187,7 +186,7 @@ blood run hemo.cli.main -- moodle contents --course 101
 | `ent spaces` | Subscribable thematic campus spaces + CSRF token |
 | `ent preferences` | Dashboard widget layout preferences + CSRF token |
 
-**Global flags:** `--live`, `--url <base_url>`, `--provider <auto|typo3>` (or `HEMO_ENT_PROVIDER`), `--lang <en|fr>` (or `HEMO_LANG`), `--fixtures <dir>`, `--logs`, `--compact`, `-h` / `--help`.
+**Global flags:** `--live`, `-u` / `--university <id>` (or `HEMO_UNIVERSITY`), `--unit <id>` (or `HEMO_SCODOC_UNIT`), `--url <base_url>`, `--provider <auto|typo3>` (or `HEMO_ENT_PROVIDER`), `--lang <en|fr>` (or `HEMO_LANG`), `--fixtures <dir>`, `--logs`, `--compact`, `-h` / `--help`.
 
 </details>
 
@@ -202,9 +201,10 @@ blood run hemo.cli.main -- moodle contents --course 101
 | `hemo-scodoc` Package Guide | [packages/hemo-scodoc/README.md](packages/hemo-scodoc/README.md) · [FR](packages/hemo-scodoc/README.fr.md) |
 | `hemo-moodle` Package Guide | [packages/hemo-moodle/README.md](packages/hemo-moodle/README.md) · [FR](packages/hemo-moodle/README.fr.md) |
 | `hemo-ent` Package Guide | [packages/hemo-ent/README.md](packages/hemo-ent/README.md) · [FR](packages/hemo-ent/README.fr.md) |
+| `hemo-directory` Package Guide | [packages/hemo-directory/README.md](packages/hemo-directory/README.md) · [FR](packages/hemo-directory/README.fr.md) |
 | Contributing Guide | [CONTRIBUTING.md](CONTRIBUTING.md) · [FR](CONTRIBUTING.fr.md) |
 | AI Agent Guide | [AGENT.md](AGENT.md) |
-| Static Landing Page | [site/index.html](site/index.html) · [FR](site/fr/index.html) |
+| Website (Next.js + Fumadocs, static export) | [site/](site/) — EN at `/`, FR at `/fr` · [design notes](site/DESIGN.md) |
 
 <br>
 

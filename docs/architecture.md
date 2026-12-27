@@ -61,6 +61,14 @@ Unlike Moodle and ScoDoc_Notes, French universities run heterogeneous ENT portal
 3. **Isolated per-engine adapters (`src/providers/<engine>/`):** Each engine lives in its own sub-namespace (e.g., `namespace hemo.ent.typo3`), with synthetic fixtures organized under `fixtures/ent/<engine>/`.
 4. **Graceful unsupported operations (`hemo.core.ErrorKind.Unsupported`):** When an engine does not support a mutation or a portal is unrecognized, adapters return `hemo.core.Error.unsupported(...)` (localized via `MessageKey.ErrorUnsupported`) while `capabilities_for(provider)` lets apps inspect capabilities up front.
 
+### Optional University Directory (`hemo-directory`)
+
+To let apps resolve short university names (`"lille"`, `"univ-lille"`, etc.) without polluting `hemo-core` or any service client with institutional URLs, `packages/hemo-directory/` provides a pure (`caps: []`) extensible `Registry`:
+
+- Each university lives in its own small file under `packages/hemo-directory/src/entries/<slug>.blood` containing strictly public portal URLs (ENT preset + provider, Moodle URL, and optional multiple ScoDoc campus units).
+- `hemo.directory.resolve("lille")?` returns a `University` exposing `.ent_config()?`, `.moodle_config()?`, and `.scodoc_config(unit_id)?`.
+- Apps can extend or override entries dynamically with `Registry.builtin().register(...)`.
+
 ## 3. Separation of Pure Normalization and Effects
 
 Each service module splits cleanly into focused files:
