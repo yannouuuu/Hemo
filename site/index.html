@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hemo — Effect-driven university API toolkit in Blood</title>
+  <meta name="description" content="Modular, effect-driven experimental API toolkit written in 100% Blood for Scodoc_Notes and Moodle.">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <a class="wordmark" href="./index.html">hemo</a>
+      <div class="topbar-nav">
+        <nav class="lang-switch" aria-label="Language">
+          <span aria-current="page">EN</span>
+          <span class="lang-sep" aria-hidden="true">|</span>
+          <a href="./fr/index.html" lang="fr" hreflang="fr">FR</a>
+        </nav>
+        <a href="https://github.com/yannouuuu/Hemo">GitHub</a>
+      </div>
+    </header>
+
+    <main class="bento">
+      <section class="cell cell-hero" aria-labelledby="hero-title">
+        <div>
+          <h1 id="hero-title">Modular university APIs, powered by Blood effects.</h1>
+        </div>
+        <p class="lead">
+          Hemo is a 100% Blood workspace isolating Scodoc_Notes and Moodle behind algebraic
+          effects, strict domain types, and EN/FR localization. Pull only the service package you need.
+        </p>
+        <div class="meta-row">
+          <span class="chip">Blood 0.0.24</span>
+          <span class="chip">caps: [] libraries</span>
+          <span class="chip">EN / FR i18n</span>
+          <span class="chip">MIT License</span>
+        </div>
+      </section>
+
+      <aside class="cell cell-warning" aria-labelledby="warning-title">
+        <h2 id="warning-title">Experimental lab project</h2>
+        <p>
+          Built to explore Blood's pre-alpha algebraic effects and capability boundaries.
+          Blood's crypto and TLS libraries are unaudited.
+        </p>
+        <p>
+          Hemo ships strictly with offline mock handlers and synthetic JSON fixtures.
+          Never use it with real credentials, real student records, or production traffic.
+        </p>
+      </aside>
+
+      <article class="cell cell-module">
+        <div class="module-head">
+          <span class="module-name">hemo-core</span>
+          <span class="module-cap">caps: []</span>
+        </div>
+        <p>
+          Service-agnostic algebraic effects, typed errors, CAS ticket flow, EN/FR catalogs,
+          and deterministic in-memory mock layers.
+        </p>
+        <ul class="list">
+          <li><code>Http</code>, <code>Auth</code>, <code>Cache</code>, <code>Retry</code></li>
+          <li><code>Clock</code>, <code>Logger</code>, <code>I18n</code></li>
+          <li>Zero ScoDoc or Moodle coupling</li>
+        </ul>
+      </article>
+
+      <article class="cell cell-module">
+        <div class="module-head">
+          <span class="module-name">hemo-scodoc</span>
+          <span class="module-cap">caps: []</span>
+        </div>
+        <p>
+          Strict domain models and pure JSON normalizers for Scodoc_Notes, driven by
+          <code>hemo-core</code> effects.
+        </p>
+        <ul class="list">
+          <li><code>TeachingUnit</code> (UE), Resources, SAÉs</li>
+          <li>Missing grades (<code>"~"</code>) mapped to <code>Option&lt;f64&gt;</code></li>
+          <li>Ranks and aggregated <code>AbsenceReport</code></li>
+        </ul>
+      </article>
+
+      <article class="cell cell-module">
+        <div class="module-head">
+          <span class="module-name">hemo-moodle</span>
+          <span class="module-cap">caps: []</span>
+        </div>
+        <p>
+          Ergonomic wrappers hiding Moodle's legacy <code>wsfunction</code> REST quirks
+          behind typed Blood operations.
+        </p>
+        <ul class="list">
+          <li><code>Course</code>, <code>Assignment</code>, <code>CourseFile</code>, <code>Announcement</code></li>
+          <li>Maps HTTP-200 Moodle exceptions to typed errors</li>
+          <li>Flattens nested section and assignment trees</li>
+        </ul>
+      </article>
+
+      <section class="cell cell-code" aria-labelledby="quickstart-title">
+        <h2 id="quickstart-title">Wire effects in one provide block</h2>
+        <p>
+          Business logic stays pure and declares only <code>needs { ... }</code>. Supply
+          deterministic mock layers at the call site:
+        </p>
+        <pre><code>let config = hemo.scodoc.Config {
+    base_url: "https://scodoc.mock.local"
+}
+
+provide {
+    hemo.core.Http.Mock(move table),
+    hemo.core.Auth.Memory(move auth),
+    hemo.core.Clock.Fixed(1_765_000_000_000),
+    hemo.core.Cache.Memory(),
+    hemo.core.Retry.Immediate(hemo.core.RetryPolicy {}),
+    hemo.core.Logger.Memory(),
+    hemo.core.I18n.Catalog(.En),
+} {
+    let bulletin = hemo.scodoc.fetch_bulletin(config, "S3")?
+    let courses = hemo.moodle.list_courses(moodle_cfg)?
+}</code></pre>
+      </section>
+
+      <section class="cell cell-cli" aria-labelledby="cli-title">
+        <div>
+          <h2 id="cli-title">Run the offline mock CLI</h2>
+        </div>
+        <p>
+          <code>hemo-cli</code> declares <code>caps: [.Fs, .Env, .Stdio]</code> — network
+          access is refused at compile time.
+        </p>
+        <pre><code>blood check &amp;&amp; blood lint &amp;&amp; blood test
+blood run hemo.cli.main -- demo
+blood run hemo.cli.main -- scodoc bulletin --lang fr --logs
+blood run hemo.cli.main -- moodle courses</code></pre>
+        <p>
+          Adding a new university service (timetable, campus card) only takes one isolated
+          package depending on <code>hemo-core</code>.
+        </p>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>Hemo — MIT License, 100% Blood experimental workspace.</span>
+      <nav class="footer-links" aria-label="Documentation">
+        <a href="https://github.com/yannouuuu/Hemo/blob/main/README.md">README</a>
+        <a href="https://github.com/yannouuuu/Hemo/blob/main/docs/architecture.md">Architecture</a>
+        <a href="https://github.com/yannouuuu/Hemo/blob/main/docs/adding-a-service.md">Add a service</a>
+        <a href="https://github.com/yannouuuu/Hemo/blob/main/CONTRIBUTING.md">Contributing</a>
+      </nav>
+    </footer>
+  </div>
+</body>
+</html>
