@@ -32,8 +32,8 @@ pub fn parse_cas_ticket(raw_json: str) -> CasTicket fails { Error } {
     decoded
 }
 
-/// Negotiates a synthetic CAS session using only algebraic effects (`Http`,
-/// `Clock`, `Logger`, `I18n`). Never handles real user passwords.
+/// Negotiates a CAS service-ticket session using only algebraic effects (`Http`,
+/// `Clock`, `Logger`, `I18n`).
 pub fn negotiate_cas_session(
     config: CasConfig,
 ) -> AuthSession needs { Http, Clock, Logger, I18n } fails { Error } {
