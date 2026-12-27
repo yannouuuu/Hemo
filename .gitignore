@@ -1,0 +1,17 @@
+# Blood stores and build artifacts
+.blood/
+*.blood-bin
+*.o
+*.a
+*.dylib
+*.so
+*.wasm
+hemo
+
+# OS and editor metadata
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
