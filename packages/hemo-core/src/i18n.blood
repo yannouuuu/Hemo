@@ -39,6 +39,7 @@ pub enum MessageKey {
     ErrorHttpStatus
     ErrorAuthRequired
     ErrorAuthExpired
+    ErrorAccessDenied
     ErrorCasRejected
     ErrorParseFailed
     ErrorFixtureLoad

@@ -7,6 +7,7 @@ priv fn translate_fr(key: MessageKey) -> str {
         .ErrorHttpStatus => "Le service distant a renvoyé un code d'erreur"
         .ErrorAuthRequired => "Une session d'authentification est requise"
         .ErrorAuthExpired => "La session d'authentification a expiré"
+        .ErrorAccessDenied => "Accès refusé par le service distant"
         .ErrorCasRejected => "La validation du ticket CAS a été refusée"
         .ErrorParseFailed => "Impossible de normaliser la réponse distante"
         .ErrorFixtureLoad => "Impossible de charger le fichier de fixture synthétique"

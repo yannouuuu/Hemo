@@ -7,6 +7,7 @@ priv fn translate_en(key: MessageKey) -> str {
         .ErrorHttpStatus => "Upstream service returned an error status"
         .ErrorAuthRequired => "Authentication session is required"
         .ErrorAuthExpired => "Authentication session expired"
+        .ErrorAccessDenied => "Access denied by upstream service"
         .ErrorCasRejected => "CAS ticket validation was rejected"
         .ErrorParseFailed => "Failed to normalize upstream payload"
         .ErrorFixtureLoad => "Failed to load synthetic fixture file"
