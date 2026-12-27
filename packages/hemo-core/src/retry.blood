@@ -1,0 +1,102 @@
+/// Pure backoff computation and effect-driven HTTP retry + caching helpers.
+namespace hemo.core
+
+/// Computes exponential backoff delay for a 1-based failed `attempt`.
+pub fn backoff_delay_ms(policy: RetryPolicy, attempt: u32) -> u64 {
+    if attempt <= 1 || policy.backoff_factor <= 1 {
+        return policy.base_delay_ms
+    }
+    let factor = policy.backoff_factor.to_u64()
+    loop (step: u32 = 1, delay: u64 = policy.base_delay_ms) {
+        if step >= attempt {
+            break delay
+        }
+        continue(step + 1, delay * factor)
+    }
+}
+
+/// Sends an HTTP request using the active `Retry` policy.
+/// Retries only when `Error.is_retryable` is true (transport or 429/5xx).
+pub fn send_with_retry(
+    request: HttpRequest,
+) -> HttpResponse needs { Http, Retry, Logger, Clock, I18n } fails { Error } {
+    let policy = Retry.policy()
+    let max_attempts = if policy.max_attempts == 0 { 1u32 } else { policy.max_attempts }
+
+    loop (attempt: u32 = 1) {
+        log_info(.LogHttpRequest, request.url)
+        let outcome: Result<HttpResponse, Error> = try {
+            let response = Http.send(request)?
+            if response.is_ok() {
+                .Ok(response)
+            } else if response.status == 401 {
+                .Err(Error.auth_expired(request.url))
+            } else {
+                .Err(Error.http_status(response.status, request.url))
+            }
+        } catch {
+            err => .Err(err)
+        }
+
+        match outcome {
+            .Ok(response) => break response
+            .Err(err) => {
+                if attempt < max_attempts && err.is_retryable() {
+                    let delay = backoff_delay_ms(policy, attempt)
+                    log_warn(.LogHttpRetry, "${request.url} (#${attempt})")
+                    Retry.wait(attempt, delay)
+                    continue(attempt + 1)
+                }
+                fail err
+            }
+        }
+    }
+}
+
+/// Fetches a JSON response body with full effect composition:
+/// `Cache` lookup -> `Auth` session -> `Http` with `Retry` -> `Cache` store.
+/// On HTTP 401, invalidates the session once and re-authenticates.
+pub fn fetch_authenticated_cached(
+    service_id: str,
+    cache_key: str,
+    url: str,
+    ttl_ms: u64,
+) -> str needs { Http, Auth, Cache, Retry, Clock, Logger, I18n } fails { Error } {
+    let now = Clock.now_ms()
+    if Cache.get(cache_key) is .Some(entry) {
+        if !entry.is_expired(now) {
+            log_info(.LogCacheHit, cache_key)
+            return entry.value
+        }
+        Cache.remove(cache_key)
+    }
+    log_info(.LogCacheMiss, cache_key)
+
+    let session = ensure_valid_session(service_id)?
+    let request = attach_session(HttpRequest.get(url), session)
+    let body = try {
+        send_with_retry(request)?.body
+    } catch {
+        Error { kind: .AuthExpired, .. } => {
+            log_warn(.LogAuthExpired, service_id)
+            Auth.invalidate(service_id)
+            let renewed = ensure_valid_session(service_id)?
+            let retry_req = attach_session(HttpRequest.get(url), renewed)
+            send_with_retry(retry_req)?.body
+        }
+        err => fail err
+    }
+
+    Cache.put(cache_key, body, ttl_ms)
+    log_info(.LogCacheStore, cache_key)
+    body
+}
+
+/// Attaches the session token using the header convention for its `AuthKind`.
+priv fn attach_session(move request: HttpRequest, session: AuthSession) -> HttpRequest {
+    match session.kind {
+        .BearerToken => request.with_header("Authorization", "Bearer ${session.token}")
+        .CasTicket => request.with_header("X-Cas-Ticket", session.token)
+        .CookieJar => request.with_header("Cookie", session.token)
+    }
+}

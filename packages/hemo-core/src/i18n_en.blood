@@ -1,0 +1,36 @@
+/// English message catalog (primary default locale).
+namespace hemo.core
+
+priv fn translate_en(key: MessageKey) -> str {
+    match key {
+        .ErrorHttpTransport => "HTTP transport request failed"
+        .ErrorHttpStatus => "Upstream service returned an error status"
+        .ErrorAuthRequired => "Authentication session is required"
+        .ErrorAuthExpired => "Authentication session expired"
+        .ErrorCasRejected => "CAS ticket validation was rejected"
+        .ErrorParseFailed => "Failed to normalize upstream payload"
+        .ErrorFixtureLoad => "Failed to load synthetic fixture file"
+        .ErrorInvalidLocale => "Unsupported locale (expected 'en' or 'fr')"
+        .ErrorInvalidArgument => "Invalid command argument"
+        .ErrorUnknownCommand => "Unknown CLI command"
+
+        .LogHttpRequest => "Sending HTTP request through effect layer"
+        .LogHttpRetry => "Retrying transient HTTP failure"
+        .LogCacheHit => "Serving cached response"
+        .LogCacheMiss => "Cache miss, fetching from upstream effect"
+        .LogCacheStore => "Stored normalized payload in cache"
+        .LogAuthAcquired => "Acquired active authentication session"
+        .LogAuthExpired => "Invalidating expired authentication session"
+        .LogCasNegotiating => "Negotiating CAS service ticket"
+        .LogCasValidated => "Validated synthetic CAS session"
+        .LogServiceFetch => "Fetching university service resource"
+        .LogServiceParsed => "Normalized university service payload"
+
+        .CliBanner => "hemo — modular effect-driven university API toolkit"
+        .CliExperimentalWarning => "Experimental lab project using synthetic mock handlers only. Do not use with real credentials or production traffic."
+        .CliUsageHeader => "Usage: hemo <command> [options]"
+        .CliUsageCommands => "Commands: demo | scodoc <semesters|bulletin|absences> | moodle <courses|assignments|files|announcements>"
+        .CliUsageFlags => "Options: --lang <en|fr>  --fixtures <dir>  --semester <id>  --course <id>  --logs  --compact  -h/--help"
+        .CliDemoComplete => "Mock demo completed with zero real network calls"
+    }
+}

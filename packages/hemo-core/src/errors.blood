@@ -1,0 +1,88 @@
+/// Shared typed error surface for all Hemo modules.
+/// Every error carries a `MessageKey` rather than hardcoded display prose so
+/// consumers can render failures in the active locale.
+namespace hemo.core
+
+/// Coarse classification used for retry decisions and structured error handling.
+@derive(Copy, Eq, Show, std.Json)
+pub enum ErrorKind {
+    HttpTransport
+    HttpStatus
+    AuthRequired
+    AuthExpired
+    CasRejected
+    Parse
+    Fixture
+    InvalidInput
+}
+
+/// Recoverable domain or transport error propagated through Blood's `fails` row.
+@derive(Eq, Show, std.Json)
+pub struct Error {
+    pub kind: ErrorKind
+    pub message_key: MessageKey
+    pub status: u16 = 0
+    pub detail: str = ""
+}
+
+/// Constructs a transport-level HTTP failure (timeout, mock disconnect, etc.).
+pub fn Error.transport(detail: str) -> Error {
+    Error { kind: .HttpTransport, message_key: .ErrorHttpTransport, detail: detail.clone() }
+}
+
+/// Constructs an error for an unsuccessful HTTP status code.
+pub fn Error.http_status(status: u16, detail: str) -> Error {
+    Error { kind: .HttpStatus, message_key: .ErrorHttpStatus, status, detail: detail.clone() }
+}
+
+/// Constructs an error when no active session exists for a service.
+pub fn Error.auth_required(detail: str) -> Error {
+    Error { kind: .AuthRequired, message_key: .ErrorAuthRequired, detail: detail.clone() }
+}
+
+/// Constructs an error when an existing session is no longer accepted.
+pub fn Error.auth_expired(detail: str) -> Error {
+    Error { kind: .AuthExpired, message_key: .ErrorAuthExpired, detail: detail.clone() }
+}
+
+/// Constructs an error when CAS ticket negotiation fails.
+pub fn Error.cas_rejected(detail: str) -> Error {
+    Error { kind: .CasRejected, message_key: .ErrorCasRejected, detail: detail.clone() }
+}
+
+/// Constructs an error when normalizing an upstream JSON payload fails.
+pub fn Error.parse(detail: str) -> Error {
+    Error { kind: .Parse, message_key: .ErrorParseFailed, detail: detail.clone() }
+}
+
+/// Constructs an error when reading or validating a local fixture fails.
+pub fn Error.fixture(detail: str) -> Error {
+    Error { kind: .Fixture, message_key: .ErrorFixtureLoad, detail: detail.clone() }
+}
+
+/// Constructs an input validation error using a specific `MessageKey`.
+pub fn Error.invalid_input(key: MessageKey, detail: str) -> Error {
+    Error { kind: .InvalidInput, message_key: key, detail: detail.clone() }
+}
+
+/// Returns true for transient failures safe to retry under a `RetryPolicy`.
+pub fn Error.is_retryable(err: Error) -> bool {
+    match err.kind {
+        .HttpTransport => true
+        .HttpStatus => err.status == 429 || (err.status >= 500 && err.status <= 599)
+        _ => false
+    }
+}
+
+/// Renders a human-readable localized error string via the active `I18n` effect.
+pub fn Error.localized(err: Error) -> str needs { I18n } {
+    if err.status > 0 && !err.detail.is_empty() {
+        let base = I18n.translate(err.message_key)
+        "$base (HTTP ${err.status}): ${err.detail}"
+    } else if err.status > 0 {
+        let base = I18n.translate(err.message_key)
+        "$base (HTTP ${err.status})"
+    } else {
+        format_message(err.message_key, err.detail)
+    }
+}

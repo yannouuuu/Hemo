@@ -1,0 +1,5 @@
+Workspace {
+    members: [
+        "packages/hemo-core",
+    ]
+}

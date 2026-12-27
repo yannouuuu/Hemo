@@ -1,0 +1,225 @@
+/// Foundational algebraic effects (`service` definitions) shared by every Hemo
+/// university service module. Keeps I/O, auth, caching, retries, time, and logs
+/// completely decoupled from domain logic.
+namespace hemo.core
+
+// ---------------------------------------------------------------------------
+// HTTP effect
+// ---------------------------------------------------------------------------
+
+/// HTTP verbs used by university service adapters.
+@derive(Copy, Eq, Show, std.Json)
+pub enum HttpMethod {
+    Get
+    Post
+}
+
+/// Single HTTP request or response header pair.
+@derive(Eq, Show, std.Json)
+pub struct Header {
+    pub name: str
+    pub value: str
+}
+
+/// Outgoing HTTP request value passed to the `Http` effect.
+@derive(Eq, Show)
+pub struct HttpRequest {
+    pub method: HttpMethod
+    pub url: str
+    pub headers: Vec<Header> = []
+    pub body: str = ""
+}
+
+/// Builds a GET request with no body.
+pub fn HttpRequest.get(url: str) -> HttpRequest {
+    HttpRequest { method: .Get, url: url.clone() }
+}
+
+/// Builds a POST request with an explicit body payload.
+pub fn HttpRequest.post(url: str, body: str) -> HttpRequest {
+    HttpRequest { method: .Post, url: url.clone(), body: body.clone() }
+}
+
+/// Appends a header to an owned request and returns it for fluent chaining.
+pub fn HttpRequest.with_header(move request: HttpRequest, name: str, value: str) -> HttpRequest {
+    request.headers.push(Header { name: name.clone(), value: value.clone() })
+    request
+}
+
+/// Incoming HTTP response value returned by the `Http` effect.
+@derive(Eq, Show)
+pub struct HttpResponse {
+    pub status: u16
+    pub headers: Vec<Header> = []
+    pub body: str = ""
+}
+
+/// Builds a 200 OK response with the given body.
+pub fn HttpResponse.ok(body: str) -> HttpResponse {
+    HttpResponse { status: 200, body: body.clone() }
+}
+
+/// Builds a response with an explicit status code and body.
+pub fn HttpResponse.with_status(status: u16, body: str) -> HttpResponse {
+    HttpResponse { status, body: body.clone() }
+}
+
+/// Returns true when the status code falls in the 2xx success range.
+pub fn HttpResponse.is_ok(response: HttpResponse) -> bool {
+    response.status >= 200 && response.status <= 299
+}
+
+/// Effect abstracting HTTP transport. Production TLS is intentionally omitted
+/// in this experimental lab toolkit; supply `Http.Mock` in tests and demos.
+pub service Http {
+    fn send(request: HttpRequest) -> HttpResponse fails { Error }
+}
+
+// ---------------------------------------------------------------------------
+// Clock effect
+// ---------------------------------------------------------------------------
+
+/// Monotonic/wall-clock milliseconds source used for TTLs and log timestamps.
+pub service Clock {
+    fn now_ms() -> u64
+}
+
+// ---------------------------------------------------------------------------
+// Auth effect
+// ---------------------------------------------------------------------------
+
+/// Session mechanism attached to outgoing university service requests.
+@derive(Copy, Eq, Show, std.Json)
+pub enum AuthKind {
+    CasTicket
+    BearerToken
+    CookieJar
+}
+
+/// Opaque authentication session returned by the `Auth` effect.
+/// Contains only synthetic tokens in this experimental repository.
+@derive(Eq, Show)
+pub struct AuthSession {
+    pub service_id: str
+    pub kind: AuthKind
+    pub token: str
+    pub expires_at_ms: u64
+}
+
+/// Returns true when `now_ms` has reached or passed the session expiry.
+pub fn AuthSession.is_expired(session: AuthSession, now_ms: u64) -> bool {
+    now_ms >= session.expires_at_ms
+}
+
+/// Effect providing and invalidating per-service authentication sessions.
+pub service Auth {
+    fn session(service_id: str) -> AuthSession fails { Error }
+    fn invalidate(service_id: str)
+}
+
+// ---------------------------------------------------------------------------
+// Cache effect
+// ---------------------------------------------------------------------------
+
+/// Cached payload along with its write timestamp and time-to-live.
+@derive(Eq, Show)
+pub struct CacheEntry {
+    pub value: str
+    pub stored_at_ms: u64
+    pub ttl_ms: u64
+}
+
+/// Returns true once the entry has lived for at least `ttl_ms`.
+pub fn CacheEntry.is_expired(entry: CacheEntry, now_ms: u64) -> bool {
+    if entry.ttl_ms == 0 {
+        true
+    } else if now_ms < entry.stored_at_ms {
+        false
+    } else {
+        (now_ms - entry.stored_at_ms) >= entry.ttl_ms
+    }
+}
+
+/// Key-value cache effect used by service clients to avoid redundant fetches.
+pub service Cache {
+    fn get(key: str) -> Option<CacheEntry>
+    fn put(key: str, value: str, ttl_ms: u64)
+    fn remove(key: str)
+}
+
+// ---------------------------------------------------------------------------
+// Retry effect
+// ---------------------------------------------------------------------------
+
+/// Declarative retry configuration for transient transport or 5xx failures.
+@derive(Copy, Eq, Show)
+pub struct RetryPolicy {
+    pub max_attempts: u32 = 3
+    pub base_delay_ms: u64 = 100
+    pub backoff_factor: u32 = 2
+}
+
+/// Effect controlling retry budgets and backoff waits (instant in mock layers).
+pub service Retry {
+    fn policy() -> RetryPolicy
+    fn wait(attempt: u32, delay_ms: u64)
+}
+
+// ---------------------------------------------------------------------------
+// Logger effect
+// ---------------------------------------------------------------------------
+
+/// Severity levels for structured, localized log entries.
+@derive(Copy, Eq, Ord, Show, std.Json)
+pub enum LogLevel {
+    Debug
+    Info
+    Warn
+    Error
+}
+
+/// Structured log event whose human message is always resolved from `key`.
+@derive(Eq, Show, std.Json)
+pub struct LogEntry {
+    pub level: LogLevel
+    pub timestamp_ms: u64
+    pub key: MessageKey
+    pub context: str
+    pub message: str
+}
+
+/// Structured logging effect.
+pub service Logger {
+    fn record(entry: LogEntry)
+}
+
+/// Emits a localized log entry stamped with the active `Clock`.
+pub fn log_event(
+    level: LogLevel,
+    key: MessageKey,
+    context: str,
+) needs { Logger, Clock, I18n } {
+    let entry = LogEntry {
+        level,
+        timestamp_ms: Clock.now_ms(),
+        key,
+        context: context.clone(),
+        message: format_message(key, context),
+    }
+    Logger.record(entry)
+}
+
+/// Convenience helper for `LogLevel.Info` events.
+pub fn log_info(key: MessageKey, context: str) needs { Logger, Clock, I18n } {
+    log_event(.Info, key, context)
+}
+
+/// Convenience helper for `LogLevel.Warn` events.
+pub fn log_warn(key: MessageKey, context: str) needs { Logger, Clock, I18n } {
+    log_event(.Warn, key, context)
+}
+
+/// Convenience helper for `LogLevel.Error` events.
+pub fn log_error(key: MessageKey, context: str) needs { Logger, Clock, I18n } {
+    log_event(.Error, key, context)
+}

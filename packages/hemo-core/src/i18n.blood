@@ -1,0 +1,101 @@
+/// Service-agnostic localization primitives and the `I18n` algebraic effect.
+/// All errors, logs, and CLI copy resolve through `MessageKey` so adding a new
+/// language only requires adding a `Locale` variant and a locale file.
+namespace hemo.core
+
+/// Supported display locales. English is the default across code and docs.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Locale {
+    En
+    Fr
+}
+
+/// Returns the canonical BCP 47 two-letter code for a locale.
+pub fn Locale.code(locale: Locale) -> str {
+    match locale {
+        .En => "en"
+        .Fr => "fr"
+    }
+}
+
+/// Parses a two-letter locale tag (case-insensitive for `en` and `fr`).
+pub fn Locale.from_str(raw: str) -> Locale fails { Error } {
+    let trimmed = raw.trim()
+    if trimmed == "en" || trimmed == "EN" || trimmed == "en-US" || trimmed == "en-GB" {
+        .En
+    } else if trimmed == "fr" || trimmed == "FR" || trimmed == "fr-FR" {
+        .Fr
+    } else {
+        fail Error.invalid_input(.ErrorInvalidLocale, trimmed)
+    }
+}
+
+/// Exhaustive catalog of localizable message keys for core, generic service
+/// lifecycle events, and the demo CLI. Keep this enum free of service-specific
+/// vendor terms so `hemo-core` remains strictly service-agnostic.
+@derive(Copy, Eq, Show, std.Json)
+pub enum MessageKey {
+    ErrorHttpTransport
+    ErrorHttpStatus
+    ErrorAuthRequired
+    ErrorAuthExpired
+    ErrorCasRejected
+    ErrorParseFailed
+    ErrorFixtureLoad
+    ErrorInvalidLocale
+    ErrorInvalidArgument
+    ErrorUnknownCommand
+
+    LogHttpRequest
+    LogHttpRetry
+    LogCacheHit
+    LogCacheMiss
+    LogCacheStore
+    LogAuthAcquired
+    LogAuthExpired
+    LogCasNegotiating
+    LogCasValidated
+    LogServiceFetch
+    LogServiceParsed
+
+    CliBanner
+    CliExperimentalWarning
+    CliUsageHeader
+    CliUsageCommands
+    CliUsageFlags
+    CliDemoComplete
+}
+
+/// Effect providing locale lookup and key-based translation.
+pub service I18n {
+    fn locale() -> Locale
+    fn translate(key: MessageKey) -> str
+}
+
+/// Static locale catalog layer backed by the compiled `i18n_*.blood` tables.
+pub layer I18n.Catalog(locale: Locale): I18n {
+    fn locale() -> Locale { locale }
+
+    fn translate(key: MessageKey) -> str {
+        lookup_message(locale, key)
+    }
+}
+
+/// Translates `key` for a given `locale` directly (pure, no effect required).
+pub fn lookup_message(locale: Locale, key: MessageKey) -> str {
+    match locale {
+        .En => translate_en(key)
+        .Fr => translate_fr(key)
+    }
+}
+
+/// Translates a message key through the active `I18n` effect and appends
+/// optional diagnostic context when non-empty.
+pub fn format_message(key: MessageKey, detail: str) -> str needs { I18n } {
+    let base = I18n.translate(key)
+    if detail.is_empty() {
+        base
+    } else {
+        "$base: $detail"
+    }
+}
