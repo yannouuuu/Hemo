@@ -55,3 +55,15 @@ blood check
 blood lint
 blood test
 ```
+
+---
+
+## Adding a New ENT Provider Adapter inside `hemo-ent`
+
+If you are adding support for another university ENT portal engine (for example, **uPortal / Esup**, **OpenENT**, or **Kokpit**), do **not** create a separate package — add a sibling provider adapter inside `packages/hemo-ent/` so all consumer apps support the new university automatically with `ProviderKind.Auto`:
+
+1. **Register the variant in `packages/hemo-ent/src/types.blood`:** add a variant to `ProviderKind` and handle its lowercase identifier in `ProviderKind.code` and `ProviderKind.from_str`.
+2. **Add HTML detection & capability flags in `packages/hemo-ent/src/detect.blood`:** recognize the engine's landing/dashboard HTML markers in `detect_provider_from_html` and return its exact `ProviderCapabilities` matrix in `capabilities_for`.
+3. **Create an isolated adapter directory `packages/hemo-ent/src/providers/<engine>/`:** declare `namespace hemo.ent.<engine>`, reuse shared HTML/URL helpers from `hemo.ent`, normalize responses into `hemo.ent.*` domain structs, honor `config.paths` overrides, and return `hemo.core.Error.unsupported(...)` for operations the engine does not offer.
+4. **Wire dispatch in `packages/hemo-ent/src/client.blood`:** handle the new `ProviderKind` arm in every facade function (Blood's exhaustive `match` verifies full coverage at compile time).
+5. **Add anonymized fixtures and tests:** put synthetic payloads in `fixtures/ent/<engine>/`, add parser + auto-detection tests in `packages/hemo-ent/src/ent_tests.blood`, and update `packages/hemo-cli/src/args.blood` help text.
