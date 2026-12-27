@@ -1,0 +1,173 @@
+/// Normalized strict domain types for TYPO3/CAS university ENT portals
+/// (dashboard widgets, apps & favorites, campus news, Moodle course shortcuts,
+/// Todo List CRUD, personal bookmarks, thematic spaces, and layout preferences).
+namespace hemo.ent
+
+/// Public unauthenticated portal metadata discovered from the landing page.
+@derive(Eq, Show, std.Json)
+pub struct PortalInfo {
+    pub title: str
+    pub login_url: str
+    pub public_apps: Vec<AppEntry>
+}
+
+/// Authenticated user identity extracted from the ENT header menu.
+@derive(Eq, Show, std.Json)
+pub struct UserProfile {
+    pub display_name: str
+    pub authenticated: bool
+}
+
+/// Dashboard block mounted on the user's ENT home page (`dashboard__box`).
+@derive(Eq, Show, std.Json)
+pub struct DashboardWidget {
+    pub id: str
+    pub label: str
+}
+
+/// Application catalog category (`#cat-<id>` on `/mes-applications`).
+@derive(Eq, Show, std.Json)
+pub struct AppCategory {
+    pub id: str
+    pub name: str
+}
+
+/// Normalized university application entry (favorite, catalog, or public).
+@derive(Eq, Show, std.Json)
+pub struct AppEntry {
+    pub id: str
+    pub title: str
+    pub url: str
+    pub icon_url: str
+    pub description: str
+    pub fiche_url: str
+    pub category_id: str
+    pub category_name: str
+    pub is_favorite: bool
+}
+
+/// Full application catalog returned by `/mes-applications` (`umyapps`).
+@derive(Eq, Show, std.Json)
+pub struct AppCatalog {
+    pub favorites: Vec<AppEntry>
+    pub categories: Vec<AppCategory>
+    pub apps: Vec<AppEntry>
+}
+
+/// Campus news article surfaced on the dashboard or `/etu/actualites`.
+@derive(Eq, Show, std.Json)
+pub struct NewsItem {
+    pub title: str
+    pub url: str
+    pub category: str
+    pub category_initial: str
+    pub image_url: str
+    pub is_featured: bool
+}
+
+/// Moodle course shortcut surfaced by the ENT `umoodle_umycourses` plugin.
+@derive(Eq, Show, std.Json)
+pub struct MoodleCourseLink {
+    pub course_id: Option<u64>
+    pub title: str
+    pub url: str
+}
+
+/// Personal task managed by the ENT `tx_todolist_todolist` plugin.
+@derive(Eq, Show, std.Json)
+pub struct TodoTask {
+    pub id: str
+    pub name: str
+    pub done: bool
+    pub color: str
+    pub reminder_timestamp: Option<u64>
+}
+
+/// Input payload for creating or updating a task via `save_task`.
+/// Leave `task_id` empty to create a new task; set it to edit an existing task.
+@derive(Eq, Show, std.Json)
+pub struct TodoTaskInput {
+    pub task_id: str = ""
+    pub name: str
+    pub color: str = ""
+    pub reminder_iso: str = ""
+}
+
+/// JSON response returned by `tx_todolist_todolist` CRUD endpoints.
+@derive(Eq, Show, std.Json)
+pub struct TodoActionResult {
+    pub valid: bool
+    pub action: str
+    pub task: Option<TodoTask>
+}
+
+/// Personal portal bookmark managed by the ENT `tx_seum_mysignet` plugin.
+@derive(Eq, Show, std.Json)
+pub struct Bookmark {
+    pub id: str
+    pub page_id: str
+    pub title: str
+    pub url: str
+}
+
+/// Subscribable thematic campus space (`udashboard_page`).
+@derive(Eq, Show, std.Json)
+pub struct ThematicSpace {
+    pub id: str
+    pub title: str
+    pub url: str
+    pub icon_url: str
+    pub subscribed: bool
+}
+
+/// Full list of thematic spaces and the page's anti-CSRF token.
+@derive(Eq, Show, std.Json)
+pub struct SpaceCatalog {
+    pub csrf_token: str
+    pub spaces: Vec<ThematicSpace>
+}
+
+/// Single widget placement entry on `/preferences` (`udashboard_content`).
+@derive(Eq, Show, std.Json)
+pub struct WidgetPreference {
+    pub uid: str
+    pub name: str
+    pub column: u32
+    pub position: u32
+}
+
+/// Dashboard layout preferences and anti-CSRF token from `/preferences`.
+@derive(Eq, Show, std.Json)
+pub struct DashboardPreferences {
+    pub csrf_token: str
+    pub widgets: Vec<WidgetPreference>
+}
+
+/// Complete normalized snapshot of the authenticated ENT home dashboard (`/`).
+@derive(Eq, Show, std.Json)
+pub struct Dashboard {
+    pub profile: UserProfile
+    pub widgets: Vec<DashboardWidget>
+    pub favorite_apps: Vec<AppEntry>
+    pub news: Vec<NewsItem>
+    pub moodle_courses: Vec<MoodleCourseLink>
+    pub tasks: Vec<TodoTask>
+    pub bookmarks: Vec<Bookmark>
+    pub reorder_token: str
+    pub reorder_url: str
+}
+
+/// Instance-agnostic ENT portal configuration with overridable TYPO3 paths.
+@derive(Eq, Show)
+pub struct Config {
+    pub base_url: str
+    pub login_path: str = "/?tx_ul2fecas_pi1%5Bcmd%5D=CASLOG"
+    pub logout_path: str = "/?logintype=logout&tx_ul2fecas_pi1%5Bcmd%5D=CASOFF"
+    pub apps_path: str = "/mes-applications"
+    pub news_path: str = "/etu/actualites"
+    pub courses_path: str = "/mes-cours-moodle"
+    pub spaces_path: str = "/espaces-thematiques"
+    pub preferences_path: str = "/preferences"
+    pub service_id: str = "ent"
+    pub cache_ttl_ms: u64 = 300_000
+}

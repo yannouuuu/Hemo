@@ -3,6 +3,7 @@ Workspace {
         "packages/hemo-core",
         "packages/hemo-scodoc",
         "packages/hemo-moodle",
+        "packages/hemo-ent",
         "packages/hemo-live",
         "packages/hemo-cli",
     ]

@@ -1,0 +1,7 @@
+Package {
+    name: "hemo-ent"
+    caps: []
+    deps: [
+        Dep { name: "hemo-core", source: .Path { path: "../hemo-core" }, caps: [] }
+    ]
+}
