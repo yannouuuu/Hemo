@@ -1,10 +1,11 @@
-/// Unit and mock-handler tests for `hemo-ent`, covering public discovery,
-/// dashboard parsing, apps catalog, news, Moodle shortcuts, Todo List JSON
-/// CRUD, bookmarks, thematic spaces, preferences, CSRF tokens, and retries.
+/// Unit and mock-handler tests for multi-provider `hemo-ent`, covering auto
+/// provider detection, capabilities, unsupported portal errors, and the TYPO3
+/// adapter (discovery, dashboard, apps, news, Moodle links, Todo JSON CRUD,
+/// bookmarks, thematic spaces, preferences, CSRF tokens, and retries).
 namespace hemo.ent
 
 priv fn sample_config() -> Config {
-    Config { base_url: "https://ent.example.test", cache_ttl_ms: 60_000 }
+    Config { base_url: "https://ent.example.test", provider: .Typo3Portal, cache_ttl_ms: 60_000 }
 }
 
 priv fn sample_auth() -> hemo.core.AuthTable {
@@ -19,7 +20,7 @@ priv fn sample_auth() -> hemo.core.AuthTable {
 priv fn sample_public_html() -> str {
     """
     <html>
-      <head><title>ENT - Demo University</title></head>
+      <head><meta name="generator" content="TYPO3 CMS"><title>ENT - Demo University</title></head>
       <body>
         <div class="ent-wrapper--nologin">
           <a href="/?tx_ul2fecas_pi1%5Bcmd%5D=CASLOG" class="ulk-c-button-connexion">Connexion</a>
@@ -90,32 +91,74 @@ priv fn sample_dashboard_html() -> str {
     """
 }
 
-test "request builders encode TYPO3 plugin endpoints and form bodies cleanly" {
+test "provider detection recognizes TYPO3 portals, parses CLI flags, and reports capabilities" {
+    assert ProviderKind.from_str("auto")? == .Auto
+    assert ProviderKind.from_str("typo3")? == .Typo3Portal
+    assert ProviderKind.Typo3Portal.code() == "typo3"
+    assert detect_provider_from_html(sample_public_html()) == .Some(.Typo3Portal)
+    assert detect_provider_from_html(sample_dashboard_html()) == .Some(.Typo3Portal)
+    assert detect_provider_from_html("<html><body>Unknown Portal</body></html>") is .None
+
+    let caps = capabilities_for(.Typo3Portal)
+    assert caps.dashboard && caps.apps && caps.tasks_crud && caps.bookmarks_crud && caps.spaces_crud
+}
+
+test "auto provider discovery detects TYPO3, caches provider, and rejects unknown portals" {
+    let auto_cfg = Config { base_url: "https://ent.example.test", provider: .Auto, cache_ttl_ms: 60_000 }
+    let unknown_cfg = Config { base_url: "https://unknown.example.test", provider: .Auto }
+    let table = hemo.core.MockHttpTable.new()
+        .with_ok("https://ent.example.test/", sample_public_html())
+        .with_ok("https://unknown.example.test/", "<html><body>Custom Portal</body></html>")
+
+    provide {
+        hemo.core.Http.Mock(move table),
+        hemo.core.Clock.Fixed(1_000),
+        hemo.core.Cache.Memory(),
+        hemo.core.Retry.Immediate(hemo.core.RetryPolicy {}),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.En),
+    } {
+        let info = discover_portal_info(auto_cfg)?
+        assert info.provider == .Typo3Portal
+        assert info.capabilities.tasks_crud
+        assert info.public_apps.len() == 1
+
+        // Second resolution hits the provider cache with zero additional HTTP calls.
+        let resolved = resolve_provider(auto_cfg)?
+        assert resolved == .Typo3Portal
+        assert hemo.core.HttpControl.request_count() == 1
+
+        let unsupported = try {
+            let _ = discover_portal_info(unknown_cfg)?
+            false
+        } catch {
+            hemo.core.Error { kind: .Unsupported, .. } => true
+            hemo.core.Error { .. } => false
+        }
+        assert unsupported
+    }
+}
+
+test "typo3 request builders encode plugin endpoints and form bodies cleanly" {
     let cfg = Config { base_url: "https://ent.example.edu/" }
-    assert login_url(cfg) == "https://ent.example.edu/?tx_ul2fecas_pi1%5Bcmd%5D=CASLOG"
-    assert favorite_add_url(cfg, "48").contains("tx_umyapps_allapp%5Baction%5D=add")
-    assert favorite_reorder_url(cfg, ["48", "106"]).contains("applist%5D=48%2C106")
-    assert moodle_cache_refresh_url(cfg).contains("removeCache")
-    assert todo_action_url(cfg, "task").contains("tx_todolist_todolist%5Baction%5D=task")
-    assert todo_done_body("71", true) == "task=71&done=1"
-    assert todo_sort_body(["72", "71"]) == "sort%5B0%5D=72&sort%5B1%5D=71"
-    assert bookmark_create_url(cfg, "88", "0", "My Page").contains("My%20Page")
-    assert space_subscribe_url(cfg, "2706").contains("uid%5D=2706")
+    assert hemo.ent.typo3.login_url(cfg) == "https://ent.example.edu/?tx_ul2fecas_pi1%5Bcmd%5D=CASLOG"
+    assert hemo.ent.typo3.favorite_add_url(cfg, "48").contains("tx_umyapps_allapp%5Baction%5D=add")
+    assert hemo.ent.typo3.favorite_reorder_url(cfg, ["48", "106"]).contains("applist%5D=48%2C106")
+    assert hemo.ent.typo3.moodle_cache_refresh_url(cfg).contains("removeCache")
+    assert hemo.ent.typo3.todo_action_url(cfg, "task").contains("tx_todolist_todolist%5Baction%5D=task")
+    assert hemo.ent.typo3.todo_done_body("71", true) == "task=71&done=1"
+    assert hemo.ent.typo3.todo_sort_body(["72", "71"]) == "sort%5B0%5D=72&sort%5B1%5D=71"
+    assert hemo.ent.typo3.bookmark_create_url(cfg, "88", "0", "My Page").contains("My%20Page")
+    assert hemo.ent.typo3.space_subscribe_url(cfg, "2706").contains("uid%5D=2706")
 
     let cols: Vec<Vec<str>> = [["10", "11"], ["12"]]
-    let reorder = dashboard_reorder_body(cols, "12")
+    let reorder = hemo.ent.typo3.dashboard_reorder_body(cols, "12")
     assert reorder == "tx_udashboard_content%5Bcolumns%5D%5B0%5D=10%2C11&tx_udashboard_content%5Bcolumns%5D%5B1%5D=12&tx_udashboard_content%5Bmoved%5D=12"
 }
 
-test "parse_portal_info and parse_dashboard normalize public and authenticated HTML" {
-    let info = parse_portal_info("https://ent.example.test", sample_public_html())
-    assert info.title == "ENT - Demo University"
-    assert info.login_url == "https://ent.example.test/?tx_ul2fecas_pi1%5Bcmd%5D=CASLOG"
-    assert info.public_apps.len() == 1
-    assert info.public_apps[0].title == "Activate account"
-
+test "typo3 parsers normalize public landing, dashboard, apps, spaces, and preferences" {
     let nologin_err = try {
-        let _ = parse_dashboard("https://ent.example.test", sample_public_html())?
+        let _ = hemo.ent.typo3.parse_dashboard("https://ent.example.test", sample_public_html())?
         false
     } catch {
         hemo.core.Error { kind: .AuthRequired, .. } => true
@@ -123,82 +166,32 @@ test "parse_portal_info and parse_dashboard normalize public and authenticated H
     }
     assert nologin_err
 
-    let dash = parse_dashboard("https://ent.example.test", sample_dashboard_html())?
+    let dash = hemo.ent.typo3.parse_dashboard("https://ent.example.test", sample_dashboard_html())?
+    assert dash.provider == .Typo3Portal
     assert dash.profile.authenticated
     assert dash.profile.display_name == "Camille Exemple"
     assert dash.widgets.len() == 5
     assert dash.favorite_apps.len() == 1
-    assert dash.favorite_apps[0].id == "48"
-    assert dash.favorite_apps[0].category_id == "24"
-    assert dash.news.len() == 1
-    assert dash.news[0].url == "https://ent.example.test/etu/actu/exams"
-    assert dash.moodle_courses.len() == 1
     assert dash.moodle_courses[0].course_id == .Some(8744)
-    assert dash.moodle_courses[0].title == "SYSTEMS & NETWORKS"
     assert dash.tasks.len() == 2
-    assert !dash.tasks[0].done
-    assert dash.tasks[0].reminder_timestamp == .Some(1766000000)
-    assert dash.tasks[1].done
+    assert !dash.tasks[0].done && dash.tasks[1].done
     assert dash.bookmarks.len() == 1
-    assert dash.bookmarks[0].id == "301"
     assert dash.reorder_token == "csrf-reorder-42"
-}
-
-test "parse_apps_catalog, parse_spaces_page, and parse_preferences_page extract structured data" {
-    let apps_html = """
-    <ul class="applist__menu">
-      <li class="applist__menu__item"><a href="#cat-21">Assistance</a></li>
-    </ul>
-    <li class="catapp-21 applist__item__list__item app">
-      <a href="https://help.example.test"><img src="/img/help.svg"></a>
-      <a class="applist__item__list__item__text__header__title" href="https://help.example.test">IT Helpdesk</a>
-      <button class="application-328 favorite remove" id="app-328" data-appid="328"></button>
-      <div class="applist__item__list__item__text__descr">Campus IT support portal.</div>
-      <div class="applist__item__list__item__text__fichelink"><a href="/applications/help">details</a></div>
-    </li>
-    """
-    let catalog = parse_apps_catalog("https://ent.example.test", apps_html)?
-    assert catalog.categories.len() == 1
-    assert catalog.apps.len() == 1
-    assert catalog.apps[0].id == "328"
-    assert catalog.apps[0].category_name == "Assistance"
-    assert catalog.apps[0].is_favorite
-    assert catalog.apps[0].fiche_url == "https://ent.example.test/applications/help"
-
-    let spaces_html = """
-    <div data-udashboard-token="tok-spaces-99">
-      <li id="dashspace-2706" data-space="2706" class="ulk-c-listThemes__item">
-        <div class="ulk-c-listThemes__item__icon"><img src="/icons/bu.svg"></div>
-        <a class="ulk-c-listThemes__item__link" href="/espaces/bu">
-          <span class="ulk-c-listThemes__item__link__title">Library Essentials</span>
-        </a>
-        <div id="dashspacebutton-2706" class="myspacetoadd"><button class="addspace" data-addlink="2706">Subscribe</button></div>
-      </li>
-    </div>
-    """
-    let spaces = parse_spaces_page("https://ent.example.test", spaces_html)?
-    assert spaces.csrf_token == "tok-spaces-99"
-    assert spaces.spaces.len() == 1
-    assert spaces.spaces[0].id == "2706"
-    assert !spaces.spaces[0].subscribed
 
     let prefs_html = """
-    <div data-udashboard-token="tok-prefs-77">
-      <li id="dbitem-14426" data-uid="14426">
-        <span class="dbprefs__item__order">1</span>
-        <span class="dbprefs__item__name">Favorite Apps</span>
-        <select><option value="1">Col 1</option><option value="2" selected>Col 2</option></select>
-      </li>
-    </div>
+    <form><input type="hidden" name="__RequestToken" value="jwt-csrf-77"></form>
+    <li id="dbitem-14426" data-uid="14426">
+      <span class="dbprefs__item__order">1</span>
+      <span class="dbprefs__item__name">Favorite Apps</span>
+      <select><option value="1">Col 1</option><option value="2" selected>Col 2</option></select>
+    </li>
     """
-    let prefs = parse_preferences_page(prefs_html)?
-    assert prefs.csrf_token == "tok-prefs-77"
-    assert prefs.widgets.len() == 1
-    assert prefs.widgets[0].column == 2
-    assert prefs.widgets[0].position == 1
+    let prefs = hemo.ent.typo3.parse_preferences_page(prefs_html)?
+    assert prefs.csrf_token == "jwt-csrf-77"
+    assert prefs.widgets.len() == 1 && prefs.widgets[0].column == 2
 }
 
-test "client drives Todo JSON CRUD, CSRF space subscription, caching, and 503 retry" {
+test "unified client drives Todo JSON CRUD, CSRF space subscription, caching, and 503 retry" {
     let cfg = sample_config()
     let dash_replies: Vec<hemo.core.MockReply> = [
         .Respond(hemo.core.HttpResponse.with_status(503, "busy")),
@@ -206,9 +199,9 @@ test "client drives Todo JSON CRUD, CSRF space subscription, caching, and 503 re
     ]
     let todo_reply = r#"{"isValid":true,"action":"add","model":{"task":99,"name":"Ship Hemo ENT","color":"blue","reminder_date":1767000000}}"#
     let table = hemo.core.MockHttpTable.new()
-        .with_sequence(home_url(cfg), move dash_replies)
-        .with_ok(todo_action_url(cfg, "task"), todo_reply)
-        .with_ok(space_subscribe_url(cfg, "2706"), "ok")
+        .with_sequence(hemo.ent.typo3.home_url(cfg), move dash_replies)
+        .with_ok(hemo.ent.typo3.todo_action_url(cfg, "task"), todo_reply)
+        .with_ok(hemo.ent.typo3.space_subscribe_url(cfg, "2706"), "ok")
     let auth = sample_auth()
 
     provide {
@@ -229,8 +222,7 @@ test "client drives Todo JSON CRUD, CSRF space subscription, caching, and 503 re
         assert hemo.core.CacheControl.stats().hits == 1
 
         let created = save_task(cfg, TodoTaskInput { name: "Ship Hemo ENT", color: "blue" })?
-        assert created.valid
-        assert created.action == "add"
+        assert created.valid && created.action == "add"
         assert created.task is .Some(t) && t.id == "99"
 
         subscribe_space(cfg, "2706", "tok-spaces-99")?

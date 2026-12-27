@@ -1,36 +1,42 @@
-/// Effect-driven TYPO3/CAS ENT client operations covering discovery, dashboard,
-/// apps & favorites, campus news, Moodle course shortcuts, Todo List CRUD,
-/// bookmarks CRUD, thematic space subscriptions, and dashboard layout actions.
+/// Unified multi-provider ENT client facade (`hemo.ent`).
+/// Resolves the portal engine (`.Auto` detection or explicit `ProviderKind`)
+/// and dispatches each read or CRUD operation to the matching adapter under
+/// `src/providers/<engine>/`.
 namespace hemo.ent
 
-// ---------------------------------------------------------------------------
-// Public discovery (no authentication required)
-// ---------------------------------------------------------------------------
-
-/// Probes the unauthenticated ENT landing page (`GET /`) to discover the
-/// portal title, dynamic CAS login URL, and public anonymous quick-links.
+/// Probes `config.base_url` without credentials, detects the ENT portal engine
+/// (when `config.provider == .Auto`), caches the detected provider, and returns
+/// normalized `PortalInfo` (provider kind, capabilities, login URL, public links).
 pub fn discover_portal_info(
     config: Config,
 ) -> PortalInfo needs {
     hemo.core.Http,
+    hemo.core.Cache,
     hemo.core.Retry,
     hemo.core.Clock,
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let url = home_url(config)
+    let url = "${strip_trailing_slash(config.base_url)}/"
     hemo.core.log_info(.LogServiceFetch, url)
     let resp = hemo.core.send_with_retry(hemo.core.HttpRequest.get(url))?
-    let info = parse_portal_info(config.base_url, resp.body)
+    let resolved = if !(config.provider is .Auto) {
+        config.provider
+    } else {
+        let .Some(detected) = detect_provider_from_html(resp.body) else {
+            fail hemo.core.Error.unsupported("unable to detect supported ENT engine at ${config.base_url}")
+        }
+        hemo.core.Cache.put("ent:provider:${config.base_url}", detected.code(), config.cache_ttl_ms)
+        detected
+    }
+    let info = match resolved {
+        .Typo3Portal => hemo.ent.typo3.parse_portal_info(config.base_url, resp.body)
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
     hemo.core.log_info(.LogServiceParsed, "ent:portal_info")
     info
 }
 
-// ---------------------------------------------------------------------------
-// Authenticated read operations (cached via `hemo.core.Cache`)
-// ---------------------------------------------------------------------------
-
-/// Fetches the complete authenticated ENT dashboard (`GET /`).
 pub fn get_dashboard(
     config: Config,
 ) -> Dashboard needs {
@@ -42,15 +48,12 @@ pub fn get_dashboard(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let url = home_url(config)
-    let key = "ent:dashboard:${config.base_url}"
-    let html = fetch_page(config, key, url)?
-    let dashboard = parse_dashboard(config.base_url, html)?
-    hemo.core.log_info(.LogServiceParsed, key)
-    dashboard
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.get_dashboard(config)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Fetches the full application catalog and categories (`/mes-applications`).
 pub fn get_apps(
     config: Config,
 ) -> AppCatalog needs {
@@ -62,15 +65,12 @@ pub fn get_apps(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let url = apps_url(config)
-    let key = "ent:apps:${config.base_url}"
-    let html = fetch_page(config, key, url)?
-    let catalog = parse_apps_catalog(config.base_url, html)?
-    hemo.core.log_info(.LogServiceParsed, key)
-    catalog
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.get_apps(config)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Fetches campus news from `/etu/actualites`.
 pub fn get_news(
     config: Config,
 ) -> Vec<NewsItem> needs {
@@ -82,15 +82,12 @@ pub fn get_news(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let url = news_url(config)
-    let key = "ent:news:${config.base_url}"
-    let html = fetch_page(config, key, url)?
-    let items = parse_news_page(config.base_url, html)?
-    hemo.core.log_info(.LogServiceParsed, key)
-    items
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.get_news(config)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Fetches Moodle course links exposed on `/mes-cours-moodle`.
 pub fn get_moodle_courses(
     config: Config,
 ) -> Vec<MoodleCourseLink> needs {
@@ -102,15 +99,12 @@ pub fn get_moodle_courses(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let url = moodle_courses_url(config)
-    let key = "ent:moodle_courses:${config.base_url}"
-    let html = fetch_page(config, key, url)?
-    let items = parse_moodle_courses_page(config.base_url, html)?
-    hemo.core.log_info(.LogServiceParsed, key)
-    items
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.get_moodle_courses(config)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Lists personal Todo List tasks from the authenticated dashboard.
 pub fn list_tasks(
     config: Config,
 ) -> Vec<TodoTask> needs {
@@ -125,7 +119,6 @@ pub fn list_tasks(
     get_dashboard(config)?.tasks
 }
 
-/// Lists personal portal bookmarks from the authenticated dashboard.
 pub fn list_bookmarks(
     config: Config,
 ) -> Vec<Bookmark> needs {
@@ -140,7 +133,6 @@ pub fn list_bookmarks(
     get_dashboard(config)?.bookmarks
 }
 
-/// Fetches all thematic campus spaces and their subscription state (`/espaces-thematiques`).
 pub fn list_spaces(
     config: Config,
 ) -> SpaceCatalog needs {
@@ -152,15 +144,12 @@ pub fn list_spaces(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let url = spaces_url(config)
-    let key = "ent:spaces:${config.base_url}"
-    let html = fetch_page(config, key, url)?
-    let catalog = parse_spaces_page(config.base_url, html)?
-    hemo.core.log_info(.LogServiceParsed, key)
-    catalog
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.list_spaces(config)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Fetches dashboard widget layout preferences and anti-CSRF token (`/preferences`).
 pub fn get_preferences(
     config: Config,
 ) -> DashboardPreferences needs {
@@ -172,19 +161,12 @@ pub fn get_preferences(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let url = preferences_url(config)
-    let key = "ent:preferences:${config.base_url}"
-    let html = fetch_page(config, key, url)?
-    let prefs = parse_preferences_page(html)?
-    hemo.core.log_info(.LogServiceParsed, key)
-    prefs
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.get_preferences(config)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-// ---------------------------------------------------------------------------
-// Favorites & Moodle cache mutations (`umyapps`, `umoodle`)
-// ---------------------------------------------------------------------------
-
-/// Pins `app_id` to the user's favorite applications list.
 pub fn add_favorite_app(
     config: Config,
     app_id: str,
@@ -197,11 +179,12 @@ pub fn add_favorite_app(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let _ = send_authed_get(config, favorite_add_url(config, app_id))?
-    invalidate_apps_cache(config)
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.add_favorite_app(config, app_id)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Unpins `app_id` from the user's favorite applications list.
 pub fn remove_favorite_app(
     config: Config,
     app_id: str,
@@ -214,11 +197,12 @@ pub fn remove_favorite_app(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let _ = send_authed_get(config, favorite_remove_url(config, app_id))?
-    invalidate_apps_cache(config)
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.remove_favorite_app(config, app_id)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Persists a custom order for favorite applications (`applist` CSV).
 pub fn reorder_favorite_apps(
     config: Config,
     app_ids: [str],
@@ -231,11 +215,12 @@ pub fn reorder_favorite_apps(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let _ = send_authed_get(config, favorite_reorder_url(config, app_ids))?
-    invalidate_apps_cache(config)
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.reorder_favorite_apps(config, app_ids)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Clears the server-side Moodle courses cache (`umoodle_umycourses`).
 pub fn refresh_moodle_courses_cache(
     config: Config,
 ) needs {
@@ -247,16 +232,12 @@ pub fn refresh_moodle_courses_cache(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let _ = send_authed_get(config, moodle_cache_refresh_url(config))?
-    hemo.core.Cache.remove("ent:moodle_courses:${config.base_url}")
-    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.refresh_moodle_courses_cache(config)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-// ---------------------------------------------------------------------------
-// Todo List JSON CRUD (`tx_todolist_todolist`)
-// ---------------------------------------------------------------------------
-
-/// Creates a new task (empty `task_id`) or updates an existing task.
 pub fn save_task(
     config: Config,
     input: TodoTaskInput,
@@ -269,13 +250,12 @@ pub fn save_task(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let url = todo_action_url(config, "task")
-    let raw = send_authed_form_post(config, url, todo_save_body(input), "")?
-    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
-    parse_todo_action_result(raw)?
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.save_task(config, input)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Toggles the completion state of `task_id`.
 pub fn set_task_done(
     config: Config,
     task_id: str,
@@ -289,13 +269,12 @@ pub fn set_task_done(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let url = todo_action_url(config, "done")
-    let raw = send_authed_form_post(config, url, todo_done_body(task_id, done), "")?
-    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
-    parse_todo_action_result(raw)?
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.set_task_done(config, task_id, done)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Deletes `task_id` from the Todo List.
 pub fn delete_task(
     config: Config,
     task_id: str,
@@ -308,13 +287,12 @@ pub fn delete_task(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let url = todo_action_url(config, "delete")
-    let raw = send_authed_form_post(config, url, todo_delete_body(task_id), "")?
-    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
-    parse_todo_action_result(raw)?
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.delete_task(config, task_id)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Persists a custom ordering of Todo List task IDs.
 pub fn sort_tasks(
     config: Config,
     task_ids: [str],
@@ -327,33 +305,29 @@ pub fn sort_tasks(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let url = todo_action_url(config, "sort")
-    let raw = send_authed_form_post(config, url, todo_sort_body(task_ids), "")?
-    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
-    parse_todo_action_result(raw)?
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.sort_tasks(config, task_ids)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Dismisses pending Todo List reminder alerts.
 pub fn dismiss_task_reminders(
     config: Config,
 ) -> TodoActionResult needs {
     hemo.core.Http,
     hemo.core.Auth,
+    hemo.core.Cache,
     hemo.core.Retry,
     hemo.core.Clock,
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let url = todo_action_url(config, "reminder")
-    let raw = send_authed_form_post(config, url, "", "")?
-    parse_todo_action_result(raw)?
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.dismiss_task_reminders(config)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-// ---------------------------------------------------------------------------
-// Bookmarks CRUD (`tx_seum_mysignet`)
-// ---------------------------------------------------------------------------
-
-/// Adds an ENT page to personal bookmarks (`tx_seum_mysignet`).
 pub fn create_bookmark(
     config: Config,
     page_id: str,
@@ -368,11 +342,12 @@ pub fn create_bookmark(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let _ = send_authed_get(config, bookmark_create_url(config, page_id, sys_id, title))?
-    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.create_bookmark(config, page_id, sys_id, title)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Removes a bookmark by its TYPO3 `page_id`.
 pub fn delete_bookmark_by_page(
     config: Config,
     page_id: str,
@@ -385,11 +360,12 @@ pub fn delete_bookmark_by_page(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let _ = send_authed_get(config, bookmark_delete_url(config, page_id))?
-    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.delete_bookmark_by_page(config, page_id)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Removes a bookmark from the home widget by its `signet_id` (`data-suid`).
 pub fn delete_bookmark_from_home(
     config: Config,
     signet_id: str,
@@ -402,16 +378,12 @@ pub fn delete_bookmark_from_home(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let _ = send_authed_get(config, bookmark_delete_home_url(config, signet_id))?
-    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.delete_bookmark_from_home(config, signet_id)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-// ---------------------------------------------------------------------------
-// Thematic spaces & dashboard layout (`tx_udashboard_*`, CSRF token required)
-// ---------------------------------------------------------------------------
-
-/// Subscribes to thematic space `space_id`. If `csrf_token` is empty, fetches
-/// a fresh `X-TYPO3-RequestToken` from `/espaces-thematiques` automatically.
 pub fn subscribe_space(
     config: Config,
     space_id: str,
@@ -425,13 +397,12 @@ pub fn subscribe_space(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let token = if !csrf_token.is_empty() { csrf_token } else { list_spaces(config)?.csrf_token }
-    let _ = send_authed_form_post(config, space_subscribe_url(config, space_id), "", token)?
-    hemo.core.Cache.remove("ent:spaces:${config.base_url}")
-    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.subscribe_space(config, space_id, csrf_token)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Unsubscribes from thematic space `space_id`.
 pub fn unsubscribe_space(
     config: Config,
     space_id: str,
@@ -445,13 +416,12 @@ pub fn unsubscribe_space(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let token = if !csrf_token.is_empty() { csrf_token } else { list_spaces(config)?.csrf_token }
-    let _ = send_authed_form_post(config, space_unsubscribe_url(config, space_id), "", token)?
-    hemo.core.Cache.remove("ent:spaces:${config.base_url}")
-    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.unsubscribe_space(config, space_id, csrf_token)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Adds dashboard widget `widget_id` using `X-TYPO3-RequestToken`.
 pub fn add_dashboard_widget(
     config: Config,
     widget_id: str,
@@ -465,12 +435,12 @@ pub fn add_dashboard_widget(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let token = if !csrf_token.is_empty() { csrf_token } else { get_preferences(config)?.csrf_token }
-    let _ = send_authed_form_post(config, widget_add_url(config, widget_id), "", token)?
-    invalidate_dashboard_cache(config)
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.add_dashboard_widget(config, widget_id, csrf_token)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Removes dashboard widget `widget_id` using `X-TYPO3-RequestToken`.
 pub fn remove_dashboard_widget(
     config: Config,
     widget_id: str,
@@ -484,12 +454,12 @@ pub fn remove_dashboard_widget(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let token = if !csrf_token.is_empty() { csrf_token } else { get_preferences(config)?.csrf_token }
-    let _ = send_authed_form_post(config, widget_remove_url(config, widget_id), "", token)?
-    invalidate_dashboard_cache(config)
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.remove_dashboard_widget(config, widget_id, csrf_token)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Persists multi-column widget ordering on the home dashboard.
 pub fn reorder_dashboard(
     config: Config,
     columns: Vec<Vec<str>>,
@@ -504,13 +474,12 @@ pub fn reorder_dashboard(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let token = if !csrf_token.is_empty() { csrf_token } else { get_dashboard(config)?.reorder_token }
-    let body = dashboard_reorder_body(columns, moved_id)
-    let _ = send_authed_form_post(config, dashboard_reorder_url(config), body, token)?
-    invalidate_dashboard_cache(config)
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.reorder_dashboard(config, columns, moved_id, csrf_token)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
 }
 
-/// Ends the active ENT CAS session (`CASOFF`) and invalidates local auth state.
 pub fn logout(
     config: Config,
 ) needs {
@@ -522,91 +491,8 @@ pub fn logout(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let _ = send_authed_get(config, logout_url(config))?
-    hemo.core.Auth.invalidate(config.service_id)
-    invalidate_dashboard_cache(config)
-}
-
-// ---------------------------------------------------------------------------
-// Internal transport & cache helpers
-// ---------------------------------------------------------------------------
-
-priv fn fetch_page(
-    config: Config,
-    cache_key: str,
-    url: str,
-) -> str needs {
-    hemo.core.Http,
-    hemo.core.Auth,
-    hemo.core.Cache,
-    hemo.core.Retry,
-    hemo.core.Clock,
-    hemo.core.Logger,
-    hemo.core.I18n,
-} fails { hemo.core.Error } {
-    hemo.core.log_info(.LogServiceFetch, url)
-    hemo.core.fetch_authenticated_cached(config.service_id, cache_key, url, config.cache_ttl_ms)?
-}
-
-priv fn send_authed_get(
-    config: Config,
-    url: str,
-) -> str needs {
-    hemo.core.Http,
-    hemo.core.Auth,
-    hemo.core.Retry,
-    hemo.core.Clock,
-    hemo.core.Logger,
-    hemo.core.I18n,
-} fails { hemo.core.Error } {
-    let session = hemo.core.ensure_valid_session(config.service_id)?
-    let req = attach_ent_session(hemo.core.HttpRequest.get(url), session)
-    hemo.core.log_info(.LogServiceFetch, url)
-    hemo.core.send_with_retry(req)?.body
-}
-
-priv fn send_authed_form_post(
-    config: Config,
-    url: str,
-    body: str,
-    csrf_token: str,
-) -> str needs {
-    hemo.core.Http,
-    hemo.core.Auth,
-    hemo.core.Retry,
-    hemo.core.Clock,
-    hemo.core.Logger,
-    hemo.core.I18n,
-} fails { hemo.core.Error } {
-    let session = hemo.core.ensure_valid_session(config.service_id)?
-    let req = attach_ent_session(hemo.core.HttpRequest.post(url, body), session)
-        .with_header("Content-Type", "application/x-www-form-urlencoded")
-    let final_req = if !csrf_token.is_empty() {
-        req.with_header("X-TYPO3-RequestToken", csrf_token)
-    } else {
-        req
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.logout(config)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
     }
-    hemo.core.log_info(.LogServiceFetch, url)
-    hemo.core.send_with_retry(final_req)?.body
-}
-
-priv fn attach_ent_session(
-    move req: hemo.core.HttpRequest,
-    session: hemo.core.AuthSession,
-) -> hemo.core.HttpRequest {
-    match session.kind {
-        .BearerToken => req.with_header("Authorization", "Bearer ${session.token}")
-        .CasTicket => req.with_header("X-Cas-Ticket", session.token)
-        .CookieJar => req.with_header("Cookie", session.token)
-    }
-}
-
-priv fn invalidate_apps_cache(config: Config) needs { hemo.core.Cache } {
-    hemo.core.Cache.remove("ent:apps:${config.base_url}")
-    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
-}
-
-priv fn invalidate_dashboard_cache(config: Config) needs { hemo.core.Cache } {
-    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
-    hemo.core.Cache.remove("ent:preferences:${config.base_url}")
 }
