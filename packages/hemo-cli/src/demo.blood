@@ -7,9 +7,10 @@ priv struct DemoBundle {
     scodoc_semesters: Vec<hemo.scodoc.SemesterSummary>
     scodoc_bulletin: hemo.scodoc.Bulletin
     scodoc_absences: hemo.scodoc.AbsenceReport
+    moodle_user: hemo.moodle.MoodleUser
     moodle_courses: Vec<hemo.moodle.Course>
+    moodle_contents: Vec<hemo.moodle.CourseSection>
     moodle_assignments: Vec<hemo.moodle.Assignment>
-    moodle_files: Vec<hemo.moodle.CourseFile>
     moodle_announcements: Vec<hemo.moodle.Announcement>
 }
 
@@ -47,6 +48,12 @@ priv fn build_mock_http(
     let scodoc_dir = std.path.join(fixtures_dir, "scodoc")
     let moodle_dir = std.path.join(fixtures_dir, "moodle")
 
+    let site_info_path = std.path.join(moodle_dir, "site_info.json")
+    let site_info_raw = hemo.core.load_fixture(site_info_path)?
+    let user = hemo.moodle.parse_site_info(site_info_raw)?
+
+    let no_courses: Vec<u64> = []
+    let one_course: Vec<u64> = [course_id]
     let routes: Vec<hemo.core.FixtureRoute> = [
         hemo.core.FixtureRoute {
             url: hemo.scodoc.semesters_url(scodoc),
@@ -61,23 +68,32 @@ priv fn build_mock_http(
             path: std.path.join(scodoc_dir, "absences.json"),
         },
         hemo.core.FixtureRoute {
-            url: hemo.moodle.rest_url(moodle, "core_enrol_get_users_courses", ""),
+            url: hemo.moodle.courses_url(moodle, user.id),
             path: std.path.join(moodle_dir, "courses.json"),
         },
         hemo.core.FixtureRoute {
-            url: hemo.moodle.rest_url(moodle, "mod_assign_get_assignments", "courseids[0]=${course_id}"),
-            path: std.path.join(moodle_dir, "assignments.json"),
-        },
-        hemo.core.FixtureRoute {
-            url: hemo.moodle.rest_url(moodle, "core_course_get_contents", "courseid=${course_id}"),
+            url: hemo.moodle.course_contents_url(moodle, course_id),
             path: std.path.join(moodle_dir, "contents.json"),
         },
         hemo.core.FixtureRoute {
-            url: hemo.moodle.rest_url(moodle, "mod_forum_get_forum_discussions", "courseid=${course_id}"),
+            url: hemo.moodle.assignments_url(moodle, no_courses),
+            path: std.path.join(moodle_dir, "assignments.json"),
+        },
+        hemo.core.FixtureRoute {
+            url: hemo.moodle.assignments_url(moodle, one_course),
+            path: std.path.join(moodle_dir, "assignments.json"),
+        },
+        hemo.core.FixtureRoute {
+            url: hemo.moodle.announcements_url(moodle, .None),
+            path: std.path.join(moodle_dir, "announcements.json"),
+        },
+        hemo.core.FixtureRoute {
+            url: hemo.moodle.announcements_url(moodle, .Some(course_id)),
             path: std.path.join(moodle_dir, "announcements.json"),
         },
     ]
     hemo.core.load_mock_routes(routes)?
+        .with_ok(hemo.moodle.site_info_url(moodle), site_info_raw)
 }
 
 /// Runs the requested CLI command against the offline mock effect stack.
@@ -108,14 +124,18 @@ priv fn execute(options: CliOptions) -> str needs { std.sys.Fs } fails { hemo.co
                 let semesters = hemo.scodoc.list_semesters(scodoc)?
                 // Second read proves the `Cache` effect avoids redundant HTTP fetches.
                 let _ = hemo.scodoc.list_semesters(scodoc)?
+                let user = hemo.moodle.get_site_info(moodle)?
+                let courses = hemo.moodle.get_courses(moodle)?
+                let assign_filter: Vec<u64> = [options.course_id]
                 let bundle = DemoBundle {
                     scodoc_semesters: move semesters,
                     scodoc_bulletin: hemo.scodoc.fetch_bulletin(scodoc, options.semester_id)?,
                     scodoc_absences: hemo.scodoc.fetch_absences(scodoc, options.semester_id)?,
-                    moodle_courses: hemo.moodle.list_courses(moodle)?,
-                    moodle_assignments: hemo.moodle.list_assignments(moodle, options.course_id)?,
-                    moodle_files: hemo.moodle.list_files(moodle, options.course_id)?,
-                    moodle_announcements: hemo.moodle.list_announcements(moodle, options.course_id)?,
+                    moodle_user: move user,
+                    moodle_courses: move courses,
+                    moodle_contents: hemo.moodle.get_course_contents(moodle, options.course_id)?,
+                    moodle_assignments: hemo.moodle.get_assignments(moodle, assign_filter)?,
+                    moodle_announcements: hemo.moodle.get_announcements(moodle)?,
                 }
                 format_envelope("all", "demo", bundle, options.include_logs, options.compact)
             }
@@ -131,20 +151,38 @@ priv fn execute(options: CliOptions) -> str needs { std.sys.Fs } fails { hemo.co
                 let data = hemo.scodoc.fetch_absences(scodoc, options.semester_id)?
                 format_envelope("scodoc", "absences", data, options.include_logs, options.compact)
             }
+            .MoodleSiteInfo => {
+                let data = hemo.moodle.get_site_info(moodle)?
+                format_envelope("moodle", "site-info", data, options.include_logs, options.compact)
+            }
             .MoodleCourses => {
-                let data = hemo.moodle.list_courses(moodle)?
+                let data = hemo.moodle.get_courses(moodle)?
                 format_envelope("moodle", "courses", data, options.include_logs, options.compact)
             }
+            .MoodleContents => {
+                let data = hemo.moodle.get_course_contents(moodle, options.course_id)?
+                format_envelope("moodle", "contents", data, options.include_logs, options.compact)
+            }
             .MoodleAssignments => {
-                let data = hemo.moodle.list_assignments(moodle, options.course_id)?
+                let filter: Vec<u64> = if options.course_id_explicit {
+                    [options.course_id]
+                } else {
+                    []
+                }
+                let data = hemo.moodle.get_assignments(moodle, filter)?
                 format_envelope("moodle", "assignments", data, options.include_logs, options.compact)
             }
             .MoodleFiles => {
-                let data = hemo.moodle.list_files(moodle, options.course_id)?
+                let sections = hemo.moodle.get_course_contents(moodle, options.course_id)?
+                let data = hemo.moodle.flatten_files(sections)
                 format_envelope("moodle", "files", data, options.include_logs, options.compact)
             }
             .MoodleAnnouncements => {
-                let data = hemo.moodle.list_announcements(moodle, options.course_id)?
+                let data = if options.course_id_explicit {
+                    hemo.moodle.get_course_announcements(moodle, options.course_id)?
+                } else {
+                    hemo.moodle.get_announcements(moodle)?
+                }
                 format_envelope("moodle", "announcements", data, options.include_logs, options.compact)
             }
         }

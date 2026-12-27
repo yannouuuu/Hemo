@@ -9,7 +9,9 @@ priv enum Command {
     ScodocSemesters
     ScodocBulletin
     ScodocAbsences
+    MoodleSiteInfo
     MoodleCourses
+    MoodleContents
     MoodleAssignments
     MoodleFiles
     MoodleAnnouncements
@@ -21,6 +23,7 @@ priv struct CliOptions {
     fixtures_dir: str
     semester_id: str
     course_id: u64
+    course_id_explicit: bool
     include_logs: bool
     compact: bool
 }
@@ -35,6 +38,7 @@ priv fn parse_args(
     let fixtures_dir = "fixtures"
     let semester_id = "S3"
     let course_id: u64 = 101
+    let course_id_explicit = false
     let include_logs = false
     let compact = false
     let show_help = false
@@ -65,6 +69,7 @@ priv fn parse_args(
         } else if token == "--course" {
             let raw = next_value(args, i, "--course")?
             course_id = parse_course_id(raw)?
+            course_id_explicit = true
             i += 2
         } else if token.starts_with("-") {
             fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, token)
@@ -86,6 +91,7 @@ priv fn parse_args(
         fixtures_dir,
         semester_id,
         course_id,
+        course_id_explicit,
         include_logs,
         compact,
     }
@@ -98,7 +104,7 @@ priv fn render_help() -> str needs { hemo.core.I18n } {
     let header = hemo.core.I18n.translate(.CliUsageHeader)
     let cmd_label = hemo.core.I18n.translate(.CliUsageCommands)
     let flags = hemo.core.I18n.translate(.CliUsageFlags)
-    let services = "demo | scodoc <semesters|bulletin|absences> | moodle <courses|assignments|files|announcements>"
+    let services = "demo | scodoc <semesters|bulletin|absences> | moodle <site-info|courses|contents|assignments|files|announcements>"
     "${banner}\n\n[!] ${warning}\n\n${header}\n${cmd_label}: ${services}\n${flags}  --semester <id>  --course <id>\n"
 }
 
@@ -152,8 +158,12 @@ priv fn resolve_command(positionals: Vec<str>) -> Command fails { hemo.core.Erro
             return .MoodleCourses
         }
         let sub = positionals[1]
-        if sub == "courses" {
+        if sub == "site-info" || sub == "profile" {
+            return .MoodleSiteInfo
+        } else if sub == "courses" {
             return .MoodleCourses
+        } else if sub == "contents" || sub == "sections" {
+            return .MoodleContents
         } else if sub == "assignments" {
             return .MoodleAssignments
         } else if sub == "files" {
