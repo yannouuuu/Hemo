@@ -1,114 +1,328 @@
-/// Unit tests for `hemo-scodoc` normalization and effect-driven client calls.
+/// Unit and mock-handler tests for `hemo-scodoc` covering real Passerelle /
+/// ScoDoc_Notes BUT & DUT payloads, absences, histograms, redirects, errors,
+/// caching, retries, and EN/FR localization.
 namespace hemo.scodoc
 
 priv fn sample_config() -> Config {
-    Config { base_url: "https://scodoc.example.test", cache_ttl_ms: 60_000 }
+    Config { base_url: "https://bulletin.example.test", cache_ttl_ms: 60_000 }
 }
 
 priv fn sample_auth() -> hemo.core.AuthTable {
     hemo.core.AuthTable.new().with_session(hemo.core.AuthSession {
         service_id: "scodoc",
-        kind: .CasTicket,
-        token: "ST-scodoc-demo",
+        kind: .CookieJar,
+        token: "PHPSESSID=synthetic-session",
         expires_at_ms: 900_000,
     })
 }
 
-test "parse_bulletin normalizes UEs, resources, SAEs, ranks, and missing grades" {
-    let raw = """
+priv fn sample_but_envelope() -> str {
+    """
     {
-      "formsemestre_id": "S3",
-      "semestre_titre": "BUT Info S3",
-      "etudiant": { "alias": "student-demo-01" },
-      "note": { "value": "15.10", "rang": 5, "total": 60 },
-      "ues": [
-        {
-          "code": "UE3.1",
-          "titre": "Réaliser",
-          "ects": 10.0,
-          "moyenne": "15.50",
-          "rang": { "value": 4, "total": 60 },
-          "ressources": [
-            {
-              "code": "R3.01",
-              "titre": "Web",
-              "moyenne": "16.00",
-              "evaluations": [
-                {
-                  "id": "e1",
-                  "description": "TP1",
-                  "note": "16.00",
-                  "note_max": 20.0,
-                  "poids": 1.0,
-                  "moyenne_promo": "13.00",
-                  "date": "2025-10-10"
-                },
-                {
-                  "id": "e2",
-                  "description": "Oral",
-                  "note": "~",
-                  "note_max": 20.0,
-                  "poids": 0.5,
-                  "moyenne_promo": null,
-                  "date": "2025-11-12"
-                }
-              ]
-            }
-          ],
-          "saes": [
-            {
-              "code": "SAE3.01",
-              "titre": "Application modulaire",
-              "moyenne": "15.00",
-              "evaluations": []
-            }
-          ]
+      "relevé": {
+        "type": "BUT",
+        "publie": true,
+        "date": "2025-11-20T10:00:00",
+        "etudiant": {
+          "civilite": "F",
+          "nom": "MARTIN",
+          "prenom": "Camille",
+          "code_nip": "20250042",
+          "code_ine": "0000000000A",
+          "date_naissance": "2005-04-12",
+          "dept_acronym": "INFO"
+        },
+        "formation": { "titre": "BUT Informatique" },
+        "semestre": {
+          "numero": 3,
+          "inscription": "2025-09-01",
+          "situation": "Inscrit en S3",
+          "groupes": [{ "group_name": "TP-A" }, { "group_name": "TD-1" }],
+          "notes": { "value": "15.10", "min": "8.40", "moy": "12.85", "max": "17.90" },
+          "rang": { "value": 5, "total": 60 },
+          "ECTS": { "acquis": 30, "total": 30 },
+          "absences": { "injustifie": 2, "total": 4, "metrique": "Heure(s)" },
+          "decision_annee": { "code": "ADM" },
+          "decision_ue": [{ "acronyme": "UE3.1", "code": "ADM" }],
+          "badges": [{ "badge": { "name": "Tutorat", "description": "Student tutor" } }]
+        },
+        "ues": {
+          "UE3.2": {
+            "numero": 2,
+            "type": 0,
+            "titre": "Optimiser",
+            "moyenne": { "value": "14.40", "rang": 9, "total": 60 },
+            "bonus": "0",
+            "malus": "0.25",
+            "ECTS": { "acquis": 10, "total": 10 },
+            "ressources": { "R3.01": { "coef": 2, "moyenne": "16.00" } },
+            "saes": {}
+          },
+          "UE3.1": {
+            "numero": 1,
+            "type": 0,
+            "titre": "Realiser",
+            "moyenne": { "value": "15.80", "rang": 4, "total": 60 },
+            "bonus": "0.5",
+            "malus": "0",
+            "ECTS": { "acquis": 10, "total": 10 },
+            "ressources": { "R3.01": { "coef": 4, "moyenne": "16.00" } },
+            "saes": { "SAE3.01": { "coef": 6, "moyenne": "15.50" } }
+          },
+          "BONUS": {
+            "numero": 99,
+            "type": 1,
+            "bonus_description": "Campus sports bonus"
+          }
+        },
+        "ues_capitalisees": {
+          "UE2.1": {
+            "numero": 0,
+            "type": 0,
+            "titre": "Capitalized unit",
+            "date_capitalisation": "2025-06-20T00:00:00",
+            "moyenne": "16.20",
+            "ECTS": { "acquis": 10, "total": 10 }
+          }
+        },
+        "ressources": {
+          "R3.01": {
+            "id": 901,
+            "titre": "Web Architecture",
+            "moyenne": { "value": "16.00", "min": "7.0", "moy": "13.1", "max": "19.0", "rang": 3, "total": 60 },
+            "evaluations": [
+              {
+                "id": 4001,
+                "description": "TP1",
+                "coef": "1.0",
+                "date": "2025-10-10",
+                "note": { "value": "16.00", "min": "6.0", "moy": "13.0", "max": "19.5" },
+                "poids": { "UE3.1": 2.0, "UE3.2": 1.0 }
+              },
+              {
+                "id": 4002,
+                "description": "Oral",
+                "coef": "0.5",
+                "date": "2025-11-12",
+                "note": { "value": "~", "min": "~", "moy": "~", "max": "~" },
+                "poids": { "UE3.1": 1.0 }
+              }
+            ]
+          }
+        },
+        "saes": {
+          "SAE3.01": {
+            "id": 902,
+            "titre": "Modular Application",
+            "moyenne": "15.50",
+            "evaluations": []
+          }
+        },
+        "appreciation": [{ "comment": "Strong semester progress." }]
+      },
+      "absences": {
+        "2025-10-01": [
+          { "debut": 8.5, "fin": 10.5, "statut": "absent", "justifie": true, "matiereComplet": 901, "enseignant": "alex.dupont@univ.test" },
+          { "debut": 11.0, "fin": 12.0, "statut": "present", "justifie": false, "matiereComplet": 901, "enseignant": "alex.dupont@univ.test" }
+        ],
+        "2025-10-03": [
+          { "debut": 14.0, "fin": 15.5, "statut": "absent", "justifie": false, "matiereComplet": "R3.02", "enseignant": "sam.moreau@univ.test" },
+          { "debut": 16.0, "fin": 16.25, "statut": "retard", "justifie": "false", "matiereComplet": 902, "enseignant": "sam.moreau@univ.test" }
+        ]
+      },
+      "totauxAbsences": {
+        "absent": {
+          "justifie": { "heure": 2.0, "demi": 1, "journee": 0.5, "compte": 1 },
+          "non_justifie": { "heure": 1.5, "demi": 1, "journee": 0.5, "compte": 1 }
         }
-      ]
+      }
     }
     """
-
-    let bulletin = parse_bulletin(raw)?
-    assert bulletin.semester_id == "S3"
-    assert bulletin.student_alias == "student-demo-01"
-    assert bulletin.overall_average == .Some(15.1)
-    assert bulletin.rank == .Some(Rank { position: 5, total: 60 })
-    assert bulletin.units.len() == 1
-    assert bulletin.units[0].modules.len() == 2
-    assert bulletin.units[0].modules[0].kind == .Resource
-    assert bulletin.units[0].modules[0].evaluations[0].score == .Some(16.0)
-    assert bulletin.units[0].modules[0].evaluations[1].score is .None
-    assert bulletin.units[0].modules[1].kind == .Sae
 }
 
-test "parse_absences aggregates total and unjustified minutes" {
-    let raw = """
+test "request builders percent-encode UTF-8 Passerelle actions and resolve redirects" {
+    let cfg = Config { base_url: "https://iut-demo.example.edu/" }
+    assert first_connection_url(cfg) == "https://iut-demo.example.edu/services/data.php?q=dataPremi%C3%A8reConnexion"
+    assert semesters_url(cfg) == "https://iut-demo.example.edu/services/data.php?q=semestresEtudiant"
+    assert bulletin_url(cfg, "142") == "https://iut-demo.example.edu/services/data.php?q=relev%C3%A9Etudiant&semestre=142"
+    assert semester_histograms_url(cfg, "142") == "https://iut-demo.example.edu/services/data.php?q=histosSemestre&semestre=142"
+    assert evaluation_grades_url(cfg, "4001") == "https://iut-demo.example.edu/services/data.php?q=listeNotes&eval=4001"
+    assert department_message_url(cfg, "INFO") == "https://iut-demo.example.edu/services/data.php?q=getReportPageMessage&dep=INFO"
+
+    let rel = resolve_auth_redirect_url("https://iut-demo.example.edu/", "/services/doAuth.php")
+    assert rel == "https://iut-demo.example.edu/services/doAuth.php?href=https%3A%2F%2Fiut-demo.example.edu%2F"
+
+    let abs = resolve_auth_redirect_url("https://iut-demo.example.edu", "https://sso.example.edu/auth?mode=cas")
+    assert abs == "https://sso.example.edu/auth?mode=cas&href=https%3A%2F%2Fiut-demo.example.edu%2F"
+}
+
+test "parse_semester_snapshot normalizes real Passerelle BUT bulletin and absences" {
+    let snap = parse_semester_snapshot("142", sample_but_envelope())?
+    let b = snap.bulletin
+
+    assert b.format == .But
+    assert b.published
+    assert b.semester_id == "142"
+    assert b.semester_number == 3
+    assert b.student.first_name == "Camille"
+    assert b.student.nip == "20250042"
+    assert b.student.department == "INFO"
+    assert b.overall_grade.value == .Some(15.1)
+    assert b.overall_grade.average == .Some(12.85)
+    assert b.rank == .Some(Rank { position: 5, total: 60 })
+    assert b.ects == EctsProgress { acquired: 30.0, total: 30.0 }
+    assert b.decision.code == "ADM"
+    assert b.groups.len() == 2
+    assert b.badges.len() == 1
+    assert b.appreciations.len() == 1
+
+    // Units sorted by `numero`: UE2.1 (0, cap), UE3.1 (1), UE3.2 (2), BONUS (99)
+    assert b.units.len() == 4
+    assert b.units[0].code == "UE2.1"
+    assert b.units[0].capitalized
+    assert b.units[1].code == "UE3.1"
+    assert b.units[1].decision_code == "ADM"
+    assert b.units[1].bonus == 0.5
+    assert b.units[1].module_links.len() == 2
+    assert b.units[2].code == "UE3.2"
+    assert b.units[2].malus == 0.25
+    assert b.units[3].is_bonus
+
+    assert b.modules.len() == 2
+    assert b.modules[0].kind == .Resource
+    assert b.modules[0].evaluations.len() == 2
+    assert b.modules[0].evaluations[0].score == .Some(16.0)
+    assert b.modules[0].evaluations[0].ue_weights.len() == 2
+    assert b.modules[0].evaluations[1].score is .None
+    assert b.modules[0].evaluations[1].raw_score == "~"
+    assert b.modules[1].kind == .Sae
+
+    // Absences: 3 non-present records, sorted newest date first, numeric matiereComplet resolved
+    let abs = snap.absences
+    assert abs.items.len() == 3
+    assert abs.items[0].date_iso == "2025-10-03"
+    assert abs.items[0].status == .Unjustified
+    assert abs.items[0].duration_minutes == 90
+    assert abs.items[0].teacher == "sam moreau"
+    assert abs.items[1].status == .Delayed
+    assert abs.items[1].module_label == "SAE3.01 - Modular Application"
+    assert abs.items[2].date_iso == "2025-10-01"
+    assert abs.items[2].status == .Justified
+    assert abs.items[2].module_label == "R3.01 - Web Architecture"
+    assert abs.totals.metric == "heure"
+    assert abs.totals.justified_minutes == 120
+    assert abs.totals.unjustified_minutes == 90
+    assert abs.totals.delay_count == 1
+    assert abs.totals.official_justified == .Some(2.0)
+    assert abs.totals.official_unjustified == .Some(1.5)
+}
+
+test "parse_bulletin handles classic DUT layout and unpublished notices" {
+    let dut_raw = """
     {
-      "formsemestre_id": "S3",
-      "absences": [
-        { "id": "a1", "date": "2025-10-01", "debut": "08:00", "fin": "10:00", "duree_minutes": 120, "module": "R3.01", "statut": "justified" },
-        { "id": "a2", "date": "2025-10-02", "debut": "14:00", "fin": "15:30", "duree_minutes": 90, "module": "R3.02", "statut": "unjustified" },
-        { "id": "a3", "date": "2025-10-03", "debut": "10:00", "fin": "10:15", "duree_minutes": 15, "module": "SAE3.01", "statut": "delayed" }
-      ]
+      "relevé": {
+        "type": "DUT",
+        "etudiant": { "sexe": "M", "nom": "DUPONT", "prenom": "Alex", "code_nip": "1001" },
+        "note": { "value": "13.25", "min": "7.5", "moy": "11.8", "max": "16.9" },
+        "rang": { "value": 12, "ninscrits": 48 },
+        "situation": "Inscrit. Admis au semestre suivant.",
+        "ue": [
+          {
+            "acronyme": "UE1",
+            "titre": "Core Systems",
+            "note": { "value": "14.0" },
+            "module": [
+              {
+                "code": "M1101",
+                "titre": "Algorithms",
+                "coefficient": 3.0,
+                "note": { "value": "14.5" },
+                "rang": { "value": 8, "total": 48 },
+                "evaluation": [
+                  { "description": "DS1 &apos;Final&apos;", "note": "14.5", "coefficient": 2.0 },
+                  { "description": "Bonus", "note": "EXC", "coefficient": 1.0 }
+                ]
+              }
+            ]
+          }
+        ]
+      }
     }
     """
+    let dut = parse_bulletin_for("88", dut_raw)?
+    assert dut.format == .Dut
+    assert dut.rank == .Some(Rank { position: 12, total: 48 })
+    assert dut.units.len() == 1
+    assert dut.modules.len() == 1
+    assert dut.modules[0].evaluations[0].title == "DS1 'Final'"
+    assert dut.modules[0].evaluations[0].score == .Some(14.5)
+    assert dut.modules[0].evaluations[1].score is .None
 
-    let report = parse_absences(raw)?
-    assert report.total_minutes == 225
-    assert report.unjustified_minutes == 90
-    assert report.items.len() == 3
-    assert report.items[0].status == .Justified
-    assert report.items[1].status == .Unjustified
-    assert report.items[2].status == .Delayed
+    let unpub = parse_bulletin_for("99", r#"{"relevé":{"publie":false,"message":"Jury in progress"}}"#)?
+    assert unpub.format == .Unpublished
+    assert !unpub.published
+    assert unpub.unpublished_message == "Jury in progress"
 }
 
-test "client caches semesters and retries transient 503 via mock effects" {
+test "parse_absences tolerates empty PHP arrays and parse_histograms handles too low" {
+    let empty_abs = parse_absences("142", r#"{"relevé":{"type":"BUT"},"absences":[]}"#)?
+    assert empty_abs.items.is_empty()
+    assert empty_abs.totals.total_minutes == 0
+
+    let hist_raw = """
+    {
+      "semestre": { "n": 40, "buckets": [0,0,0,0,0,0,0,0,1,2,4,6,8,7,5,4,2,1,0,0,0] },
+      "ues": { "UE3.1": ["too low"] },
+      "ressources": { "R3.01": { "n": 38, "buckets": [0,0,0,0,0,0,0,0,0,1,3,5,6,7,6,5,3,2,0,0,0] } }
+    }
+    """
+    let h = parse_semester_histograms("142", hist_raw)?
+    assert h.semester is .Some(sem_h) && sem_h.sample_size == 40 && sem_h.buckets.len() == 21
+    assert h.units.len() == 1 && h.units[0].histogram.too_few_students
+    assert h.modules.len() == 1 && h.modules[0].code == "R3.01"
+
+    let hidden = parse_evaluation_grades(r#"["too low"]"#)?
+    assert hidden.is_empty()
+    let grades = parse_evaluation_grades(r#"[12.5, 15.0, "18,25"]"#)?
+    assert grades.len() == 3
+}
+
+test "error detection maps Passerelle redirect, HTML login, and French error envelopes" {
+    assert extract_auth_redirect(r#"{"redirect":"\/services\/doAuth.php"}"#) == .Some("/services/doAuth.php")
+
+    let html_err = try {
+        let _ = parse_semesters("<html><body>CAS Login</body></html>")?
+        false
+    } catch {
+        hemo.core.Error { kind: .AuthRequired, .. } => true
+        hemo.core.Error { .. } => false
+    }
+    assert html_err
+
+    let api_err = try {
+        let _ = parse_semesters(r#"{"erreur":"Accès refusé pour cet étudiant"}"#)?
+        false
+    } catch {
+        hemo.core.Error { kind: .AccessDenied, .. } => true
+        hemo.core.Error { .. } => false
+    }
+    assert api_err
+
+    provide { hemo.core.I18n.Catalog(.Fr) } {
+        let msg = map_passerelle_error("Etudiant introuvable").localized()
+        assert msg.contains("introuvable")
+    }
+}
+
+test "client discovers auth redirect, caches semesters, and retries transient 503" {
     let config = sample_config()
     let replies: Vec<hemo.core.MockReply> = [
         .Respond(hemo.core.HttpResponse.with_status(503, "busy")),
-        .Respond(hemo.core.HttpResponse.ok(r#"{"semesters":[{"formsemestre_id":"S3","titre":"Semestre 3","annee_scolaire":"2025-2026","moyenne":"14.5","rang":{"value":7,"total":70}}]}"#)),
+        .Respond(hemo.core.HttpResponse.ok(r#"[{"formsemestre_id":142,"semestre_id":3,"titre":"BUT Info S3","annee_scolaire":"2025-2026"}]"#)),
     ]
-    let table = hemo.core.MockHttpTable.new().with_sequence(semesters_url(config), move replies)
+    let table = hemo.core.MockHttpTable.new()
+        .with_ok(first_connection_url(config), r#"{"redirect":"/services/doAuth.php"}"#)
+        .with_sequence(semesters_url(config), move replies)
     let auth = sample_auth()
 
     provide {
@@ -120,16 +334,17 @@ test "client caches semesters and retries transient 503 via mock effects" {
         hemo.core.Logger.Memory(),
         hemo.core.I18n.Catalog(.En),
     } {
+        let redir = discover_auth_redirect(config)?
+        assert redir == .Some("https://bulletin.example.test/services/doAuth.php?href=https%3A%2F%2Fbulletin.example.test%2F")
+
         let first = list_semesters(config)?
         assert first.len() == 1
-        assert first[0].id == "S3"
-        assert first[0].average == .Some(14.5)
-        assert hemo.core.HttpControl.request_count() == 2
+        assert first[0].id == "142"
+        assert first[0].semester_number == 3
         assert hemo.core.RetryControl.stats().waits == 1
 
         let second = list_semesters(config)?
         assert second.len() == 1
-        assert hemo.core.HttpControl.request_count() == 2
         assert hemo.core.CacheControl.stats().hits == 1
     }
 }
