@@ -1,0 +1,31 @@
+{
+  "courses": [
+    {
+      "id": 101,
+      "shortname": "R3.01-WEB",
+      "assignments": [
+        {
+          "id": 5001,
+          "name": "TP1 — Normalisation de payloads JSON",
+          "duedate": 1761519600,
+          "grade": 20.0,
+          "submission_status": "graded"
+        },
+        {
+          "id": 5002,
+          "name": "TP2 — Client API modulaire",
+          "duedate": 1764543600,
+          "grade": 20.0,
+          "submission_status": "submitted"
+        },
+        {
+          "id": 5003,
+          "name": "Projet libre — Documentation OpenAPI",
+          "duedate": 0,
+          "grade": 10.0,
+          "submission_status": "draft"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+[
+  {
+    "id": 1,
+    "name": "Semaine 1 — Protocole HTTP & REST",
+    "modules": [
+      {
+        "id": 201,
+        "modname": "resource",
+        "name": "Support de cours 01",
+        "contents": [
+          {
+            "filename": "cm01-http-rest.pdf",
+            "mimetype": "application/pdf",
+            "filesize": 482304,
+            "filepath": "/cours/cm01-http-rest.pdf"
+          }
+        ]
+      },
+      {
+        "id": 202,
+        "modname": "folder",
+        "name": "Sujets de TP",
+        "contents": [
+          {
+            "filename": "tp01-json-schemas.pdf",
+            "mimetype": "application/pdf",
+            "filesize": 195120,
+            "filepath": "/tp/tp01-json-schemas.pdf"
+          },
+          {
+            "filename": "starter-fixtures.json",
+            "mimetype": "application/json",
+            "filesize": 4096,
+            "filepath": "/tp/starter-fixtures.json"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": 2,
+    "name": "Semaine 2 — Gestion des erreurs & cache",
+    "modules": [
+      {
+        "id": 203,
+        "modname": "resource",
+        "name": "Fiche mémo cache TTL",
+        "contents": [
+          {
+            "filename": "cm02-cache-ttl.pdf",
+            "mimetype": "application/pdf",
+            "filesize": 312480,
+            "filepath": "/cours/cm02-cache-ttl.pdf"
+          }
+        ]
+      }
+    ]
+  }
+]

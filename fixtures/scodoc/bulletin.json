@@ -1,0 +1,140 @@
+{
+  "formsemestre_id": "S3",
+  "semestre_titre": "BUT Informatique — Semestre 3",
+  "etudiant": {
+    "alias": "student-demo-01"
+  },
+  "note": {
+    "value": "14.79",
+    "rang": 8,
+    "total": 78
+  },
+  "ues": [
+    {
+      "code": "UE3.1",
+      "titre": "Réaliser un développement d'application",
+      "ects": 10.0,
+      "moyenne": "15.42",
+      "rang": {
+        "value": 6,
+        "total": 78
+      },
+      "ressources": [
+        {
+          "code": "R3.01",
+          "titre": "Développement Web",
+          "moyenne": "16.25",
+          "evaluations": [
+            {
+              "id": "ev-301-1",
+              "description": "TP Architecture HTTP",
+              "note": "16.50",
+              "note_max": 20.0,
+              "poids": 1.0,
+              "moyenne_promo": "13.10",
+              "date": "2025-10-14"
+            },
+            {
+              "id": "ev-301-2",
+              "description": "Contrôle continu REST",
+              "note": "16.00",
+              "note_max": 20.0,
+              "poids": 1.0,
+              "moyenne_promo": "12.45",
+              "date": "2025-11-18"
+            }
+          ]
+        },
+        {
+          "code": "R3.04",
+          "titre": "Qualité de développement",
+          "moyenne": "14.00",
+          "evaluations": [
+            {
+              "id": "ev-304-1",
+              "description": "Atelier tests & effets",
+              "note": "14.00",
+              "note_max": 20.0,
+              "poids": 1.0,
+              "moyenne_promo": "12.80",
+              "date": "2025-11-04"
+            },
+            {
+              "id": "ev-304-2",
+              "description": "Oral de revue de code",
+              "note": "~",
+              "note_max": 20.0,
+              "poids": 0.5,
+              "moyenne_promo": "~",
+              "date": "2025-12-12"
+            }
+          ]
+        }
+      ],
+      "saes": [
+        {
+          "code": "SAE3.01",
+          "titre": "Développement d'une application modulaire",
+          "moyenne": "15.80",
+          "evaluations": [
+            {
+              "id": "ev-sae301-1",
+              "description": "Livrable final & soutenance",
+              "note": "15.80",
+              "note_max": 20.0,
+              "poids": 2.0,
+              "moyenne_promo": "13.60",
+              "date": "2025-12-19"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "code": "UE3.2",
+      "titre": "Optimiser des applications",
+      "ects": 10.0,
+      "moyenne": "14.15",
+      "rang": {
+        "value": 12,
+        "total": 78
+      },
+      "ressources": [
+        {
+          "code": "R3.02",
+          "titre": "Développement efficace",
+          "moyenne": "14.00",
+          "evaluations": [
+            {
+              "id": "ev-302-1",
+              "description": "Structures arborescentes & complexité",
+              "note": "14.00",
+              "note_max": 20.0,
+              "poids": 1.5,
+              "moyenne_promo": "11.90",
+              "date": "2025-10-28"
+            }
+          ]
+        }
+      ],
+      "saes": [
+        {
+          "code": "SAE3.02",
+          "titre": "Optimisation d'un moteur de calcul",
+          "moyenne": "14.30",
+          "evaluations": [
+            {
+              "id": "ev-sae302-1",
+              "description": "Benchmarks et rapport de profilage",
+              "note": "14.30",
+              "note_max": 20.0,
+              "poids": 1.5,
+              "moyenne_promo": "12.50",
+              "date": "2025-12-15"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

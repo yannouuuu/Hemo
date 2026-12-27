@@ -1,0 +1,18 @@
+{
+  "discussions": [
+    {
+      "id": 9001,
+      "name": "Ouverture du dépôt pour le TP2",
+      "userfullname": "Prof. A. Martin",
+      "created": 1763110800,
+      "message": "Le rendu du TP2 est ouvert jusqu'à vendredi 23h59. Utilisez exclusivement les fixtures synthétiques fournies."
+    },
+    {
+      "id": 9002,
+      "name": "Rappel sur la grille d'évaluation SAÉ 3.01",
+      "userfullname": "Prof. C. Bernard",
+      "created": 1764061200,
+      "message": "La soutenance évaluera l'isolation des modules et la couverture des tests unitaires."
+    }
+  ]
+}

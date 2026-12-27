@@ -1,0 +1,32 @@
+{
+  "formsemestre_id": "S3",
+  "absences": [
+    {
+      "id": "abs-001",
+      "date": "2025-10-09",
+      "debut": "08:00",
+      "fin": "10:00",
+      "duree_minutes": 120,
+      "module": "R3.01",
+      "statut": "justified"
+    },
+    {
+      "id": "abs-002",
+      "date": "2025-11-13",
+      "debut": "14:00",
+      "fin": "15:30",
+      "duree_minutes": 90,
+      "module": "R3.02",
+      "statut": "unjustified"
+    },
+    {
+      "id": "abs-003",
+      "date": "2025-11-27",
+      "debut": "10:15",
+      "fin": "10:30",
+      "duree_minutes": 15,
+      "module": "SAE3.01",
+      "statut": "delayed"
+    }
+  ]
+}

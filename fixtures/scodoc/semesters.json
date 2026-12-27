@@ -1,0 +1,21 @@
+{
+  "semesters": [
+    {
+      "formsemestre_id": "S3",
+      "titre": "BUT Informatique — Semestre 3",
+      "annee_scolaire": "2025-2026",
+      "moyenne": "14.79",
+      "rang": {
+        "value": 8,
+        "total": 78
+      }
+    },
+    {
+      "formsemestre_id": "S4",
+      "titre": "BUT Informatique — Semestre 4",
+      "annee_scolaire": "2025-2026",
+      "moyenne": "~",
+      "rang": null
+    }
+  ]
+}
