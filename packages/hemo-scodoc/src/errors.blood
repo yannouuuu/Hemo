@@ -1,0 +1,90 @@
+/// Mapping from Passerelle / ScoDoc_Notes HTTP-200 error and redirect envelopes
+/// (`{"redirect": "/services/doAuth.php"}`, `{"erreur": "..."}`, or HTML SSO
+/// redirects) into typed `hemo.core.Error` values backed by `I18n` keys.
+namespace hemo.scodoc
+
+/// Extracts the SSO redirect target when Passerelle returns `{"redirect": "..."}`.
+pub fn extract_auth_redirect(raw_body: str) -> Option<str> {
+    let trimmed = raw_body.trim()
+    if trimmed.is_empty() || trimmed.starts_with("<") {
+        return .None
+    }
+    let doc = try {
+        std.json.Doc.parse(trimmed)?
+    } catch {
+        std.json.Bad { .. } => return .None
+    }
+    let root = doc.root()
+    if !root.is_object() {
+        return .None
+    }
+    let .Some(node) = root.get("redirect") else {
+        return .None
+    }
+    let .Some(target) = node.as_str() else {
+        return .None
+    }
+    if target.is_empty() { .None } else { .Some(target) }
+}
+
+/// Parses a Passerelle response body, rejecting HTML SSO redirects and JSON
+/// `{"redirect": ...}` / `{"erreur": ...}` envelopes with typed `hemo.core.Error`.
+pub fn parse_checked_doc(raw_body: str) -> std.json.Doc fails { hemo.core.Error } {
+    if raw_body.trim().starts_with("<") {
+        fail hemo.core.Error.auth_required("HTML login page returned instead of JSON")
+    }
+    let doc = parse_doc(raw_body)?
+    check_passerelle_errors(doc.root())?
+    doc
+}
+
+/// Checks an already-parsed JSON root for Passerelle `redirect` or `erreur` keys.
+pub fn check_passerelle_errors(root: std.json.DocNode) fails { hemo.core.Error } {
+    if !root.is_object() {
+        return
+    }
+    if root.get("redirect") is .Some(redir_node) {
+        if redir_node.as_str() is .Some(target) && !target.is_empty() {
+            fail hemo.core.Error.auth_required("redirect:${target}")
+        }
+    }
+    if root.get("erreur") is .Some(err_node) {
+        if err_node.as_str() is .Some(msg) && !msg.is_empty() {
+            fail map_passerelle_error(msg)
+        }
+    }
+}
+
+/// Maps a Passerelle error message string into a typed `hemo.core.Error`.
+pub fn map_passerelle_error(message: str) -> hemo.core.Error {
+    if is_auth_message(message) {
+        hemo.core.Error.auth_required(message)
+    } else if is_access_message(message) {
+        hemo.core.Error.access_denied(message)
+    } else if is_not_found_message(message) {
+        hemo.core.Error.http_status(404, message)
+    } else {
+        hemo.core.Error.http_status(400, message)
+    }
+}
+
+priv fn is_auth_message(msg: str) -> bool {
+    msg.contains("uthentif")
+        || msg.contains("onnect")
+        || msg.contains("ession")
+        || msg.contains("CAS")
+}
+
+priv fn is_access_message(msg: str) -> bool {
+    msg.contains("utoris")
+        || msg.contains("nterdit")
+        || msg.contains("droit")
+        || msg.contains("refus")
+        || msg.contains("denied")
+}
+
+priv fn is_not_found_message(msg: str) -> bool {
+    msg.contains("ntrouvable")
+        || msg.contains("nconnu")
+        || msg.contains("nexistant")
+}
