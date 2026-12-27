@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Architecture & Effect Wiring Docs
+    url: https://github.com/yannouuuu/Hemo/blob/main/docs/architecture.md
+    about: Read how Hemo wires Blood algebraic effects and module boundaries.
+  - name: Adding a New University Service
+    url: https://github.com/yannouuuu/Hemo/blob/main/docs/adding-a-service.md
+    about: Step-by-step guide before proposing a new university service package.

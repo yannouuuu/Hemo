@@ -1,0 +1,16 @@
+# Dependabot configuration for Hemo.
+# Note: Blood's package ecosystem (`package.blood` / `package.lock`) is not
+# natively supported by GitHub Dependabot yet. Update the pinned Blood compiler
+# version in `.github/workflows/ci.yml` manually when upgrading releases.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "ci"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "ci"

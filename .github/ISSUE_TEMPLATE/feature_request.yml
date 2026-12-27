@@ -1,0 +1,38 @@
+name: Feature Request
+description: Suggest an improvement to hemo-core effects, existing services, i18n, or CLI.
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Target Package / Area
+      options:
+        - hemo-core
+        - hemo-scodoc
+        - hemo-moodle
+        - hemo-cli
+        - i18n
+        - docs / site
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Motivation
+      description: What problem does this solve, and why does it fit Hemo's experimental scope?
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: Proposed Effect / API Design
+      description: Describe any new Blood types, `service` operations, `MessageKey` entries, or CLI flags.
+    validations:
+      required: true
+  - type: checkboxes
+    id: boundaries
+    attributes:
+      label: Architecture Check
+      options:
+        - label: Keeps `hemo-core` strictly service-agnostic and preserves offline mock-only security posture.
+          required: true

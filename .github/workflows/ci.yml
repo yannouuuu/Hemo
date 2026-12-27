@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  blood:
+    name: Blood Check, Lint, Test & Demo
+    runs-on: ubuntu-latest
+    env:
+      BLOOD_VERSION: "0.0.24"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Clang toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang
+
+      - name: Install Blood compiler
+        run: |
+          curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh
+          sh install.sh --version "$BLOOD_VERSION"
+          rm -f install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Show Blood version
+        run: blood --version
+
+      - name: Type-check workspace
+        run: blood check
+
+      - name: Lint workspace
+        run: blood lint
+
+      - name: Run Blood test suite
+        run: blood test
+
+      - name: Build CLI binary and run offline EN/FR mock demos
+        run: |
+          blood build hemo.cli.main -o ./hemo
+          ./hemo --help
+          ./hemo --help --lang fr
+          ./hemo demo --lang en --compact > /dev/null
+          ./hemo demo --lang fr --logs --compact > /dev/null
+          ./hemo scodoc bulletin --semester S3 --compact > /dev/null
+          ./hemo moodle courses --compact > /dev/null
+
+  site:
+    name: Static Site & Link Sanity Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate static monochrome landing page
+        run: |
+          set -eu
+          test -f site/index.html
+          test -f site/fr/index.html
+          test -f site/style.css
+
+          grep -q '<html lang="en">' site/index.html
+          grep -q '<html lang="fr">' site/fr/index.html
+          grep -q 'href="./style.css"' site/index.html
+          grep -q 'href="../style.css"' site/fr/index.html
+          grep -q 'href="./fr/index.html"' site/index.html
+          grep -q 'href="../index.html"' site/fr/index.html
+
+          # Enforce zero JavaScript frameworks and zero CSS gradients on site/
+          if grep -qi '<script' site/index.html site/fr/index.html; then
+            echo "error: site/ must remain pure static HTML/CSS without <script> tags" >&2
+            exit 1
+          fi
+          if grep -qi 'gradient(' site/style.css; then
+            echo "error: site/style.css must not use background gradients" >&2
+            exit 1
+          fi

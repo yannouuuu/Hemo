@@ -1,0 +1,50 @@
+name: Bug Report
+description: Report a bug in a Hemo Blood package, parser, mock handler, CLI, or static site.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security reminder:** Never paste real student records, university tokens, or real credentials in issues. Use strictly synthetic payloads.
+  - type: dropdown
+    id: package
+    attributes:
+      label: Affected Package / Area
+      options:
+        - hemo-core
+        - hemo-scodoc
+        - hemo-moodle
+        - hemo-cli
+        - fixtures
+        - site
+        - docs / ci
+    validations:
+      required: true
+  - type: input
+    id: blood_version
+    attributes:
+      label: Blood Compiler Version
+      placeholder: "e.g. blood 0.0.24"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Concise summary of the bug and the expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      description: Exact `blood` command and minimal synthetic input.
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety Check
+      options:
+        - label: I confirm this report contains zero real student data or credentials.
+          required: true

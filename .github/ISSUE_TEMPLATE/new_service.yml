@@ -1,0 +1,41 @@
+name: New Service Proposal
+description: Propose a new modular university service package (e.g., timetable, campus card, dining).
+labels: ["new-service", "enhancement"]
+body:
+  - type: input
+    id: service_name
+    attributes:
+      label: Proposed Package Name
+      placeholder: "e.g. hemo-timetable"
+    validations:
+      required: true
+  - type: textarea
+    id: domain
+    attributes:
+      label: University Service & Normalized Types
+      description: Which university system does this model, and what strict domain structs/enums should it expose?
+    validations:
+      required: true
+  - type: textarea
+    id: effects
+    attributes:
+      label: Required `hemo-core` Effects
+      description: Confirm whether existing `hemo-core` effects (`Http`, `Auth`, `Cache`, `Retry`, `Clock`, `Logger`, `I18n`) suffice, or describe any generic core extension needed.
+    validations:
+      required: true
+  - type: textarea
+    id: fixtures
+    attributes:
+      label: Synthetic Fixture Plan
+      description: List the anonymized JSON payloads planned for `fixtures/<service>/`.
+    validations:
+      required: true
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Isolation & Security Confirmation
+      options:
+        - label: Depends only on `hemo-core` with `caps: []` (zero real TLS, network calls, or credentials).
+          required: true
+        - label: Contains strictly synthetic fixtures and full EN/FR localization where applicable.
+          required: true
