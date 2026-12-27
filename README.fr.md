@@ -12,7 +12,7 @@
 
 **Les API universitaires, épurées et 100 % en Blood.**
 
-Clients modulaires pilotés par effets algébriques pour **Scodoc_Notes** et **Moodle** — exécutables à l'identique en TLS 1.3 + SSO CAS natif Blood ou sur mocks déterministes hors-ligne.
+Clients modulaires pilotés par effets algébriques pour **Scodoc_Notes**, **Moodle** et les **portails ENT** — exécutables à l'identique en TLS 1.3 + SSO CAS natif Blood ou sur mocks déterministes hors-ligne.
 
 <br>
 
@@ -67,14 +67,17 @@ graph TD
     Core["hemo-core<br/>Effets · Erreurs · CAS · i18n EN/FR · Mocks"]
     ScoDoc["hemo-scodoc<br/>UE · Ressources · SAÉ · Notes · Absences"]
     Moodle["hemo-moodle<br/>REST & AJAX/CAS · Cours · Sections · Devoirs"]
-    Live["hemo-live<br/>HTTP Blood · TLS 1.3 · CookieJar · Apereo CAS"]
+    Ent["hemo-ent<br/>Accueil · Applis · Actus · Tâches · Signets · Espaces"]
+    Live["hemo-live<br/>HTTP Blood · TLS 1.3/1.2 · CookieJar · Apereo CAS"]
     CLI["hemo-cli<br/>CLI JSON localisée (--live / hors-ligne)"]
 
     Core --> ScoDoc
     Core --> Moodle
+    Core --> Ent
     Core --> Live
     ScoDoc --> CLI
     Moodle --> CLI
+    Ent --> CLI
     Live --> CLI
 ```
 
@@ -87,6 +90,7 @@ graph TD
 | **[`hemo-core`](packages/hemo-core/)** | `std` | Effets agnostiques (`Http`, `Auth`, `Cache`, `Retry`, `Clock`, `Logger`, `I18n`), `Error` typé, flux CAS, catalogues EN/FR et couches mock |
 | **[`hemo-scodoc`](packages/hemo-scodoc/)** | `hemo-core` | Client ScoDoc_Notes / Passerelle agnostique d'instance (`InitialSession`, `Bulletin` BUT & DUT, `TeachingUnit`, `AbsenceReport`, `SemesterHistograms`) ([doc](packages/hemo-scodoc/README.fr.md)) |
 | **[`hemo-moodle`](packages/hemo-moodle/)** | `hemo-core` | Types ergonomiques Moodle (`PublicConfig`, `MoodleUser`, `Course`, `CourseSection`, `Assignment`, `Announcement`), `QueryBuilder`, REST + AJAX/CAS ([doc](packages/hemo-moodle/README.fr.md)) |
+| **[`hemo-ent`](packages/hemo-ent/)** | `hemo-core` | Client ENT TYPO3/CAS agnostique d'instance (tableau de bord, applications & favoris CRUD, actualités, raccourcis Moodle, Todo List JSON CRUD, signets, espaces thématiques & préférences CSRF) ([doc](packages/hemo-ent/README.fr.md)) |
 | **[`hemo-live`](packages/hemo-live/)** | `hemo-core`, `http` | Couches 100 % Blood HTTPS/TLS 1.3 (avec bascule TLS 1.2 auto pour serveurs legacy), `CookieJar`, redirections et SSO Apereo CAS dynamique |
 | **[`hemo-cli`](packages/hemo-cli/)** | workspace | CLI JSON EN/FR exécutant des requêtes en direct (`--live`) ou des démos hors-ligne |
 
@@ -106,6 +110,15 @@ blood check && blood lint && blood test
 ### 2. Exécuter en direct via Blood HTTPS / CAS
 
 ```sh
+# Découverte publique d'un portail ENT et détection CAS (sans identifiant)
+blood run hemo.cli.main -- ent probe --live --url https://ent.example.edu --lang fr
+
+# Tableau de bord ENT authentifié via Blood TLS 1.3 natif + SSO CAS
+HEMO_ENT_URL="https://ent.example.edu" \
+HEMO_CAS_USER="<identifiant>" \
+HEMO_CAS_PASS="<mot-de-passe>" \
+blood run hemo.cli.main -- ent dashboard --live --lang fr
+
 # Découverte SSO d'une instance ScoDoc_Notes / Passerelle (sans identifiant)
 blood run hemo.cli.main -- scodoc probe --live --url https://bulletin.example.edu --lang fr
 
@@ -163,6 +176,15 @@ blood run hemo.cli.main -- moodle contents --course 101 --lang fr
 | `moodle assignments [--course 101]` | Échéances, statuts de rendu et indicateurs de retard |
 | `moodle files [--course 101]` | Liste à plat des fichiers de cours |
 | `moodle announcements [--course 101]` | Annonces des forums de cours |
+| `ent probe [--live --url ...]` | Découvre le titre du portail ENT, l'URL CAS et les accès publics |
+| `ent dashboard` | Tableau de bord complet (profil, blocs, favoris, actus, cours Moodle, tâches, signets) |
+| `ent apps` | Catalogue complet des applications par catégorie avec état favori |
+| `ent news` | Fil d'actualités campus (à la une et standard) |
+| `ent courses` | Raccourcis de cours Moodle exposés sur l'ENT |
+| `ent tasks` | Tâches de la Todo List personnelle |
+| `ent bookmarks` | Signets personnels (`seum`) |
+| `ent spaces` | Espaces thématiques abonnables + jeton CSRF |
+| `ent preferences` | Préférences de disposition des blocs + jeton CSRF |
 
 **Options globales :** `--live`, `--url <url_base>`, `--lang <en|fr>` (ou `HEMO_LANG`), `--fixtures <dir>`, `--logs`, `--compact`, `-h` / `--help`.
 
@@ -178,6 +200,7 @@ blood run hemo.cli.main -- moodle contents --course 101 --lang fr
 | Ajouter un service universitaire (EN) | [docs/adding-a-service.md](docs/adding-a-service.md) |
 | Documentation `hemo-scodoc` | [packages/hemo-scodoc/README.fr.md](packages/hemo-scodoc/README.fr.md) · [EN](packages/hemo-scodoc/README.md) |
 | Documentation `hemo-moodle` | [packages/hemo-moodle/README.fr.md](packages/hemo-moodle/README.fr.md) · [EN](packages/hemo-moodle/README.md) |
+| Documentation `hemo-ent` | [packages/hemo-ent/README.fr.md](packages/hemo-ent/README.fr.md) · [EN](packages/hemo-ent/README.md) |
 | Guide de contribution | [CONTRIBUTING.fr.md](CONTRIBUTING.fr.md) · [EN](CONTRIBUTING.md) |
 | Guide pour agents IA (EN) | [AGENT.md](AGENT.md) |
 | Page d'accueil statique | [site/fr/index.html](site/fr/index.html) · [EN](site/index.html) |

@@ -68,6 +68,15 @@ jobs:
           ./hemo moodle courses --compact > /dev/null
           ./hemo moodle contents --course 101 --compact > /dev/null
           ./hemo moodle assignments --compact > /dev/null
+          ./hemo ent probe --compact > /dev/null
+          ./hemo ent dashboard --compact > /dev/null
+          ./hemo ent apps --compact > /dev/null
+          ./hemo ent news --compact > /dev/null
+          ./hemo ent courses --compact > /dev/null
+          ./hemo ent tasks --compact > /dev/null
+          ./hemo ent bookmarks --compact > /dev/null
+          ./hemo ent spaces --compact > /dev/null
+          ./hemo ent preferences --compact > /dev/null
 
   site:
     name: Static Site & Link Sanity Check
