@@ -1,0 +1,248 @@
+/// Pure JSON normalizers for Passerelle / ScoDoc_Notes absence reports.
+/// Handles Passerelle's date-keyed map (`{"YYYY-MM-DD": [...]}`), empty PHP
+/// array fallbacks (`[]`), integer `matiereComplet` module ID resolution, and
+/// official ScoDoc `totauxAbsences` metric matching.
+namespace hemo.scodoc
+
+/// Parses a Passerelle response (`dataPremiereConnexion` or `releveEtudiant`)
+/// and extracts a normalized `AbsenceReport`.
+pub fn parse_absences(
+    semester_id: str,
+    raw_json: str,
+) -> AbsenceReport fails { hemo.core.Error } {
+    let doc = parse_checked_doc(raw_json)?
+    parse_absences_from_root(semester_id, doc.root())
+}
+
+/// Extracts `AbsenceReport` from an already-parsed Passerelle response root.
+priv fn parse_absences_from_root(
+    semester_id: str,
+    root: std.json.DocNode,
+) -> AbsenceReport {
+    let module_lookup = build_module_id_lookup(root)
+    let items: Vec<Absence> = []
+    if root.get("absences") is .Some(abs_node) && abs_node.is_object() {
+        collect_absence_dates(abs_node, module_lookup, mut items)
+    }
+    items.sort_by { a, b => compare_absence_order(a, b) }
+    let totals = compute_absence_totals(root, items)
+    AbsenceReport {
+        semester_id: semester_id.clone(),
+        totals,
+        items,
+    }
+}
+
+priv fn collect_absence_dates(
+    abs_map: std.json.DocNode,
+    module_lookup: Map<str, str>,
+    mut out: Vec<Absence>,
+) {
+    let it = abs_map.fields()
+    while it.next(abs_map) is .Some(day_field) {
+        let date_iso = day_field.key_str()
+        let day_arr = day_field.value
+        if !day_arr.is_array() {
+            continue
+        }
+        collect_day_entries(date_iso, day_arr, module_lookup, mut out)
+    }
+}
+
+priv fn collect_day_entries(
+    date_iso: str,
+    day_arr: std.json.DocNode,
+    module_lookup: Map<str, str>,
+    mut out: Vec<Absence>,
+) {
+    let it = day_arr.elems()
+    while it.next(day_arr) is .Some(entry) {
+        if !entry.is_object() {
+            continue
+        }
+        let raw_statut = opt_str(entry, "statut") ?? ""
+        if raw_statut == "present" {
+            continue
+        }
+        out.push(parse_absence_entry(date_iso, raw_statut, entry, module_lookup))
+    }
+}
+
+priv fn parse_absence_entry(
+    date_iso: str,
+    raw_statut: str,
+    entry: std.json.DocNode,
+    module_lookup: Map<str, str>,
+) -> Absence {
+    let justified = opt_bool_flex(entry, "justifie", false)
+    let status = classify_absence_status(raw_statut, justified)
+    let start_hour = flex_f64(entry, "debut") ?? 0.0
+    let end_hour = flex_f64(entry, "fin") ?? start_hour
+    let duration_minutes = hours_span_to_minutes(start_hour, end_hour)
+    let end_date_iso = opt_str(entry, "dateFin") ?? date_iso.clone()
+    let module_label = resolve_module_label(entry, module_lookup)
+    let teacher = normalize_teacher_name(opt_str(entry, "enseignant") ?? "")
+
+    Absence {
+        date_iso: date_iso.clone(),
+        end_date_iso,
+        start_hour,
+        end_hour,
+        duration_minutes,
+        module_label,
+        teacher,
+        status,
+    }
+}
+
+priv fn classify_absence_status(raw_statut: str, justified: bool) -> AbsenceStatus {
+    if justified || raw_statut == "justified" || raw_statut == "justifiee" {
+        .Justified
+    } else if raw_statut == "retard" || raw_statut == "delayed" {
+        .Delayed
+    } else {
+        .Unjustified
+    }
+}
+
+priv fn hours_span_to_minutes(start_hour: f64, end_hour: f64) -> u32 {
+    if end_hour <= start_hour {
+        return 0
+    }
+    let minutes = (end_hour - start_hour) * 60.0 + 0.5
+    if minutes <= 0.0 { 0u32 } else { minutes.to_u64().to_u32() }
+}
+
+priv fn resolve_module_label(
+    entry: std.json.DocNode,
+    module_lookup: Map<str, str>,
+) -> str {
+    let .Some(field) = entry.get("matiereComplet") else {
+        return "-"
+    }
+    if field.is_null() {
+        return "-"
+    }
+    if field.as_u64() is .Some(id) {
+        return module_lookup.lookup("${id}") ?? "-"
+    }
+    if field.as_i64() is .Some(id) {
+        return module_lookup.lookup("${id}") ?? "-"
+    }
+    if field.as_str() is .Some(raw) {
+        let trimmed = raw.trim()
+        if trimmed.is_empty() { return "-" }
+        return module_lookup.lookup(trimmed) ?? trimmed
+    }
+    "-"
+}
+
+/// Converts Passerelle's `first.last@univ.example` identifier to `first last`.
+priv fn normalize_teacher_name(raw: str) -> str {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return ""
+    }
+    let parts = trimmed.split("@")
+    parts[0].replace(".", " ")
+}
+
+priv fn compute_absence_totals(
+    root: std.json.DocNode,
+    items: [Absence],
+) -> AbsenceTotals {
+    let justified_minutes: u32 = 0
+    let unjustified_minutes: u32 = 0
+    let delay_count: u32 = 0
+    for item in items {
+        match item.status {
+            .Justified => justified_minutes += item.duration_minutes
+            .Unjustified => unjustified_minutes += item.duration_minutes
+            .Delayed => delay_count += 1
+        }
+    }
+    let metric = resolve_absence_metric(root)
+    let official_justified = read_official_total(root, "justifie", metric)
+    let official_unjustified = read_official_total(root, "non_justifie", metric)
+
+    AbsenceTotals {
+        metric,
+        justified_minutes,
+        unjustified_minutes,
+        total_minutes: justified_minutes + unjustified_minutes,
+        delay_count,
+        official_justified,
+        official_unjustified,
+    }
+}
+
+/// Maps ScoDoc's `relevé.semestre.absences.metrique` label to its `totauxAbsences` key.
+priv fn resolve_absence_metric(root: std.json.DocNode) -> str {
+    let .Some(releve) = get_releve_node(root) else { return "compte" }
+    let .Some(sem) = releve.get("semestre") else { return "compte" }
+    let .Some(abs) = sem.get("absences") else { return "compte" }
+    let label = opt_str(abs, "metrique") ?? ""
+    if label == "Heure(s)" {
+        "heure"
+    } else if label == "Journée(s)" {
+        "journee"
+    } else if label == "1/2 Jour." {
+        "demi"
+    } else {
+        "compte"
+    }
+}
+
+priv fn read_official_total(
+    root: std.json.DocNode,
+    bucket_key: str,
+    metric_key: str,
+) -> Option<f64> {
+    let .Some(totals) = root.get("totauxAbsences") else { return .None }
+    let .Some(absent) = totals.get("absent") else { return .None }
+    let .Some(bucket) = absent.get(bucket_key) else { return .None }
+    flex_f64(bucket, metric_key)
+}
+
+priv fn build_module_id_lookup(root: std.json.DocNode) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    let .Some(releve) = get_releve_node(root) else { return out }
+    if releve.get("ressources") is .Some(r) {
+        index_module_ids(r, mut out)
+    }
+    if releve.get("saes") is .Some(s) {
+        index_module_ids(s, mut out)
+    }
+    out
+}
+
+priv fn index_module_ids(map_node: std.json.DocNode, mut out: Map<str, str>) {
+    if !map_node.is_object() { return }
+    let it = map_node.fields()
+    while it.next(map_node) is .Some(field) {
+        let code = field.key_str()
+        let entry = field.value
+        if flex_str(entry, "id") is .Some(id) {
+            let title = opt_str(entry, "titre") ?? ""
+            let label = if title.is_empty() { code } else { "${code} - ${title}" }
+            out.insert(move id, move label)
+        }
+    }
+}
+
+/// Orders absences most recent date first, then earliest start hour within a day.
+priv fn compare_absence_order(a: Absence, b: Absence) -> Ordering {
+    if a.date_iso > b.date_iso {
+        return .Less
+    }
+    if a.date_iso < b.date_iso {
+        return .Greater
+    }
+    if a.start_hour < b.start_hour {
+        .Less
+    } else if a.start_hour > b.start_hour {
+        .Greater
+    } else {
+        .Equal
+    }
+}

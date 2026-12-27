@@ -1,272 +1,261 @@
-/// Pure JSON normalizers converting raw Scodoc_Notes payloads into strict
-/// `hemo.scodoc` domain types. Contains zero I/O or ambient effects.
+/// Pure JSON normalizers for Passerelle / ScoDoc_Notes session bootstrap
+/// (`dataPremiereConnexion`), semester lists (`semestresEtudiant`), combined
+/// semester snapshots (`releveEtudiant`), cohort histograms (`histosSemestre`),
+/// evaluation grade lists (`listeNotes`), and department messages.
 namespace hemo.scodoc
 
-/// Parses the semesters index JSON into normalized `SemesterSummary` values.
-pub fn parse_semesters(raw_json: str) -> Vec<SemesterSummary> fails { hemo.core.Error } {
-    let doc = parse_doc(raw_json)?
+/// Parses the `dataPremiereConnexion` payload into `InitialSession`.
+pub fn parse_initial_session(raw_json: str) -> InitialSession fails { hemo.core.Error } {
+    let doc = parse_checked_doc(raw_json)?
     let root = doc.root()
-    let arr = require_field(root, "semesters")?
-    if !arr.is_array() {
-        fail hemo.core.Error.parse("expected 'semesters' array")
+    if !root.is_object() {
+        fail hemo.core.Error.parse("expected JSON object for dataPremiereConnexion")
     }
-    let out: Vec<SemesterSummary> = []
-    let it = arr.elems()
-    while it.next(arr) is .Some(item) {
-        let id = require_str(item, "formsemestre_id")?
-        let label = require_str(item, "titre")?
-        let academic_year = require_str(item, "annee_scolaire")?
-        let average = optional_grade_field(item, "moyenne")?
-        let rank = optional_rank_field(item, "rang")?
-        out.push(SemesterSummary { id, label, academic_year, average, rank })
+    let config = parse_instance_config(root)
+    let session_nip = parse_session_nip(root)
+    let semesters = parse_semesters_from_root(root)
+    let latest_id = latest_semester_id(semesters)
+    let latest_bulletin: Option<Bulletin> = match get_releve_node(root) {
+        .Some(rel) => .Some(parse_bulletin_node(latest_id, rel)?)
+        .None => .None
+    }
+    let latest_absences: Option<AbsenceReport> = if root.get("absences") is .Some(_) {
+        .Some(parse_absences_from_root(latest_id, root))
+    } else {
+        .None
+    }
+
+    InitialSession {
+        config,
+        session_nip,
+        semesters,
+        latest_bulletin,
+        latest_absences,
+    }
+}
+
+/// Parses `semestresEtudiant` (bare array) or an envelope carrying `semestres`.
+pub fn parse_semesters(raw_json: str) -> Vec<SemesterSummary> fails { hemo.core.Error } {
+    let doc = parse_checked_doc(raw_json)?
+    let root = doc.root()
+    if root.is_array() {
+        return parse_semesters_array(root)
+    }
+    if root.is_object() {
+        if root.get("semestres") is .Some(arr) && arr.is_array() {
+            return parse_semesters_array(arr)
+        }
+        if root.get("semesters") is .Some(arr) && arr.is_array() {
+            return parse_semesters_array(arr)
+        }
+    }
+    fail hemo.core.Error.parse("expected semesters array in ScoDoc response")
+}
+
+/// Parses a `releveEtudiant` payload containing both bulletin and absences.
+pub fn parse_semester_snapshot(
+    semester_id: str,
+    raw_json: str,
+) -> SemesterSnapshot fails { hemo.core.Error } {
+    let doc = parse_checked_doc(raw_json)?
+    let root = doc.root()
+    let releve = get_releve_node(root) ?? root
+    let bulletin = parse_bulletin_node(semester_id, releve)?
+    let absences = parse_absences_from_root(semester_id, root)
+    SemesterSnapshot { bulletin, absences }
+}
+
+/// Parses a `histosSemestre` response into normalized 21-bucket histograms.
+pub fn parse_semester_histograms(
+    semester_id: str,
+    raw_json: str,
+) -> SemesterHistograms fails { hemo.core.Error } {
+    let doc = parse_checked_doc(raw_json)?
+    let root = doc.root()
+    if !root.is_object() {
+        fail hemo.core.Error.parse("expected JSON object for histosSemestre")
+    }
+    let semester: Option<Histogram> = match root.get("semestre") {
+        .Some(n) => parse_histogram_node(n)
+        .None => .None
+    }
+    let units = match root.get("ues") {
+        .Some(n) => parse_named_histograms(n)
+        .None => []
+    }
+    let modules = match root.get("ressources") {
+        .Some(n) => parse_named_histograms(n)
+        .None => []
+    }
+    SemesterHistograms {
+        semester_id: semester_id.clone(),
+        semester,
+        units,
+        modules,
+    }
+}
+
+/// Parses `listeNotes` (cohort grades for one evaluation). Returns an empty
+/// vector when Passerelle withholds the list via `["too low"]`.
+pub fn parse_evaluation_grades(raw_json: str) -> Vec<f64> fails { hemo.core.Error } {
+    let doc = parse_checked_doc(raw_json)?
+    let root = doc.root()
+    if !root.is_array() {
+        fail hemo.core.Error.parse("expected JSON array for listeNotes")
+    }
+    let out: Vec<f64> = []
+    let it = root.elems()
+    while it.next(root) is .Some(item) {
+        if item.as_str() is .Some(tag) && tag == "too low" {
+            return []
+        }
+        if parse_grade_node(item) is .Some(grade) {
+            out.push(grade)
+        }
     }
     out
 }
 
-/// Parses a Scodoc_Notes semester bulletin JSON into a normalized `Bulletin`.
-pub fn parse_bulletin(raw_json: str) -> Bulletin fails { hemo.core.Error } {
-    let doc = parse_doc(raw_json)?
+/// Parses `getReportPageMessage` and converts `<br>` tags to newlines.
+pub fn parse_department_message(
+    department: str,
+    raw_json: str,
+) -> DepartmentMessage fails { hemo.core.Error } {
+    let doc = parse_checked_doc(raw_json)?
     let root = doc.root()
-    let student_node = require_field(root, "etudiant")?
-    let note_node = require_field(root, "note")?
-    Bulletin {
-        semester_id: require_str(root, "formsemestre_id")?,
-        semester_label: require_str(root, "semestre_titre")?,
-        student_alias: require_str(student_node, "alias")?,
-        overall_average: optional_grade_field(note_node, "value")?,
-        rank: parse_inline_rank(note_node)?,
-        units: parse_units(require_field(root, "ues")?)?,
-    }
-}
-
-/// Parses a Scodoc_Notes absences JSON and aggregates total/unjustified minutes.
-pub fn parse_absences(raw_json: str) -> AbsenceReport fails { hemo.core.Error } {
-    let doc = parse_doc(raw_json)?
-    let root = doc.root()
-    let list_node = require_field(root, "absences")?
-    if !list_node.is_array() {
-        fail hemo.core.Error.parse("expected 'absences' array")
-    }
-    let items: Vec<Absence> = []
-    let total_minutes: u32 = 0
-    let unjustified_minutes: u32 = 0
-    let it = list_node.elems()
-    while it.next(list_node) is .Some(node) {
-        let absence = parse_absence_item(node)?
-        total_minutes += absence.duration_minutes
-        if absence.status is .Unjustified {
-            unjustified_minutes += absence.duration_minutes
-        }
-        items.push(move absence)
-    }
-    AbsenceReport {
-        semester_id: require_str(root, "formsemestre_id")?,
-        total_minutes,
-        unjustified_minutes,
-        items,
-    }
-}
-
-priv fn parse_units(ues_node: std.json.DocNode) -> Vec<TeachingUnit> fails { hemo.core.Error } {
-    if !ues_node.is_array() {
-        fail hemo.core.Error.parse("expected 'ues' array")
-    }
-    let units: Vec<TeachingUnit> = []
-    let it = ues_node.elems()
-    while it.next(ues_node) is .Some(ue_node) {
-        units.push(parse_unit(ue_node)?)
-    }
-    units
-}
-
-priv fn parse_absence_item(node: std.json.DocNode) -> Absence fails { hemo.core.Error } {
-    Absence {
-        id: require_str(node, "id")?,
-        date_iso: require_str(node, "date")?,
-        start_time: require_str(node, "debut")?,
-        end_time: require_str(node, "fin")?,
-        duration_minutes: require_u32(node, "duree_minutes")?,
-        module_code: require_str(node, "module")?,
-        status: parse_absence_status(require_str(node, "statut")?)?,
-    }
+    let raw = if root.is_object() { opt_str(root, "message") ?? "" } else { "" }
+    let message = raw.replace("<br>", "\n").replace("<br/>", "\n").replace("<br />", "\n")
+    DepartmentMessage { department: department.clone(), message }
 }
 
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-priv fn parse_unit(node: std.json.DocNode) -> TeachingUnit fails { hemo.core.Error } {
-    let code = require_str(node, "code")?
-    let title = require_str(node, "titre")?
-    let ects = require_f64(node, "ects")?
-    let average = optional_grade_field(node, "moyenne")?
-    let rank = optional_rank_field(node, "rang")?
-
-    let modules: Vec<ModuleSummary> = []
-    if node.get("ressources") is .Some(res_node) {
-        append_modules(mut modules, res_node, .Resource)?
+priv fn parse_instance_config(root: std.json.DocNode) -> InstanceConfig {
+    let cfg = root.get("config")
+    let auth_role_code = match root.get("auth") {
+        .Some(a) => flex_u32(a, "statut") ?? 0u32
+        .None => 0u32
     }
-    if node.get("saes") is .Some(sae_node) {
-        append_modules(mut modules, sae_node, .Sae)?
+    let .Some(c) = cfg else {
+        return InstanceConfig {
+            passerelle_version: "",
+            display_name: "",
+            role: decode_role(auth_role_code),
+            absences_enabled: false,
+            justifications_enabled: false,
+            pdf_enabled: false,
+            histograms_enabled: false,
+        }
     }
-
-    TeachingUnit { code, title, ects, average, rank, modules }
-}
-
-priv fn append_modules(
-    mut out: Vec<ModuleSummary>,
-    arr: std.json.DocNode,
-    kind: ModuleKind,
-) fails { hemo.core.Error } {
-    if !arr.is_array() {
-        fail hemo.core.Error.parse("expected array of modules")
-    }
-    let it = arr.elems()
-    while it.next(arr) is .Some(node) {
-        let code = require_str(node, "code")?
-        let title = require_str(node, "titre")?
-        let average = optional_grade_field(node, "moyenne")?
-        let evaluations = parse_evaluations(node)?
-        out.push(ModuleSummary { code, title, kind, average, evaluations })
+    let role_code = flex_u32(c, "statut") ?? auth_role_code
+    InstanceConfig {
+        passerelle_version: flex_str(c, "passerelle_version") ?? "",
+        display_name: opt_str(c, "name") ?? "",
+        role: decode_role(role_code),
+        absences_enabled: opt_bool_flex(c, "afficher_absences", false),
+        justifications_enabled: opt_bool_flex(c, "autoriser_justificatifs", false),
+        pdf_enabled: opt_bool_flex(c, "releve_PDF", false),
+        histograms_enabled: opt_bool_flex(c, "histogramme", false),
     }
 }
 
-priv fn parse_evaluations(module_node: std.json.DocNode) -> Vec<Evaluation> fails { hemo.core.Error } {
-    let out: Vec<Evaluation> = []
-    let .Some(arr) = module_node.get("evaluations") else {
-        return out
+priv fn decode_role(code: u32) -> AuthRole {
+    if code >= 40 {
+        .SuperAdmin
+    } else if code >= 30 {
+        .Admin
+    } else if code >= 20 {
+        .Staff
+    } else if code >= 10 {
+        .Student
+    } else {
+        .Unknown
     }
-    if !arr.is_array() {
-        fail hemo.core.Error.parse("expected 'evaluations' array")
+}
+
+priv fn parse_session_nip(root: std.json.DocNode) -> str {
+    let .Some(auth) = root.get("auth") else { return "" }
+    flex_str(auth, "session") ?? ""
+}
+
+priv fn parse_semesters_from_root(root: std.json.DocNode) -> Vec<SemesterSummary> {
+    if root.get("semestres") is .Some(arr) && arr.is_array() {
+        return parse_semesters_array(arr)
     }
+    if root.get("semesters") is .Some(arr) && arr.is_array() {
+        return parse_semesters_array(arr)
+    }
+    []
+}
+
+priv fn parse_semesters_array(arr: std.json.DocNode) -> Vec<SemesterSummary> {
+    let out: Vec<SemesterSummary> = []
     let it = arr.elems()
-    while it.next(arr) is .Some(node) {
-        out.push(Evaluation {
-            id: require_str(node, "id")?,
-            title: require_str(node, "description")?,
-            score: optional_grade_field(node, "note")?,
-            max_score: require_f64(node, "note_max")?,
-            weight: require_f64(node, "poids")?,
-            cohort_average: optional_grade_field(node, "moyenne_promo")?,
-            date_iso: require_str(node, "date")?,
+    while it.next(arr) is .Some(item) {
+        if !item.is_object() {
+            continue
+        }
+        let id = flex_str(item, "formsemestre_id") ?? ""
+        if id.is_empty() {
+            continue
+        }
+        out.push(SemesterSummary {
+            id,
+            semester_number: flex_u32(item, "semestre_id") ?? 0u32,
+            title: opt_str(item, "titre") ?? "",
+            academic_year: opt_str(item, "annee_scolaire") ?? "",
         })
     }
     out
 }
 
-priv fn parse_absence_status(raw: str) -> AbsenceStatus fails { hemo.core.Error } {
-    if raw == "justified" || raw == "justifiee" {
-        .Justified
-    } else if raw == "unjustified" || raw == "injustifiee" {
-        .Unjustified
-    } else if raw == "delayed" || raw == "retard" {
-        .Delayed
+priv fn latest_semester_id(semesters: [SemesterSummary]) -> str {
+    if semesters.is_empty() {
+        ""
     } else {
-        fail hemo.core.Error.parse("unknown absence status '$raw'")
+        semesters[semesters.len() - 1].id.clone()
     }
 }
 
-priv fn parse_doc(raw_json: str) -> std.json.Doc fails { hemo.core.Error } {
-    try {
-        std.json.Doc.parse(raw_json)?
-    } catch {
-        std.json.Bad { .. } => fail hemo.core.Error.parse("invalid Scodoc JSON document")
+priv fn parse_named_histograms(map_node: std.json.DocNode) -> Vec<NamedHistogram> {
+    let out: Vec<NamedHistogram> = []
+    if !map_node.is_object() {
+        return out
     }
-}
-
-priv fn require_field(
-    node: std.json.DocNode,
-    key: str,
-) -> std.json.DocNode from { node } fails { hemo.core.Error } {
-    let .Some(child) = node.get(key) else {
-        fail hemo.core.Error.parse("missing required field '$key'")
-    }
-    child
-}
-
-priv fn require_str(node: std.json.DocNode, key: str) -> str fails { hemo.core.Error } {
-    let child = require_field(node, key)?
-    let .Some(text) = child.as_str() else {
-        fail hemo.core.Error.parse("expected string for field '$key'")
-    }
-    text
-}
-
-priv fn require_f64(node: std.json.DocNode, key: str) -> f64 fails { hemo.core.Error } {
-    let child = require_field(node, key)?
-    let .Some(value) = child.as_f64() else {
-        fail hemo.core.Error.parse("expected number for field '$key'")
-    }
-    value
-}
-
-priv fn require_u32(node: std.json.DocNode, key: str) -> u32 fails { hemo.core.Error } {
-    let child = require_field(node, key)?
-    let .Some(value) = child.as_u64() else {
-        fail hemo.core.Error.parse("expected unsigned integer for field '$key'")
-    }
-    if value > std.u32.MAX_U64 {
-        fail hemo.core.Error.parse("integer overflow for field '$key'")
-    }
-    value.to_u32()
-}
-
-/// Normalizes ScoDoc's mixed grade representation: JSON numbers, decimal
-/// strings (`"15.42"`), or missing sentinels (`"~"`, `"EXC"`, `"ABS"`, `null`).
-priv fn optional_grade_field(
-    node: std.json.DocNode,
-    key: str,
-) -> Option<f64> fails { hemo.core.Error } {
-    let .Some(child) = node.get(key) else {
-        return .None
-    }
-    if child.is_null() {
-        return .None
-    }
-    if child.as_f64() is .Some(n) {
-        return .Some(n)
-    }
-    if child.as_str() is .Some(raw) {
-        let trimmed = raw.trim()
-        if trimmed.is_empty() || trimmed == "~" || trimmed == "EXC" || trimmed == "ABS" || trimmed == "NI" {
-            return .None
+    let it = map_node.fields()
+    while it.next(map_node) is .Some(field) {
+        if parse_histogram_node(field.value) is .Some(histogram) {
+            out.push(NamedHistogram { code: field.key_str(), histogram })
         }
-        let parsed = try {
-            std.num.parse_f64(trimmed)?
-        } catch {
-            std.Malformed { .. } => fail hemo.core.Error.parse("invalid numeric grade '$trimmed'")
+    }
+    out
+}
+
+priv fn parse_histogram_node(node: std.json.DocNode) -> Option<Histogram> {
+    if node.is_null() {
+        return .None
+    }
+    if node.is_array() {
+        if node.at(0) is .Some(first) && first.as_str() is .Some(tag) && tag == "too low" {
+            return .Some(Histogram { sample_size: 0, too_few_students: true, buckets: [] })
         }
-        return .Some(parsed)
-    }
-    fail hemo.core.Error.parse("unexpected grade type for field '$key'")
-}
-
-priv fn optional_rank_field(
-    node: std.json.DocNode,
-    key: str,
-) -> Option<Rank> fails { hemo.core.Error } {
-    let .Some(child) = node.get(key) else {
         return .None
     }
-    if child.is_null() {
+    if !node.is_object() {
         return .None
     }
-    let position = require_u32(child, "value")?
-    let total = require_u32(child, "total")?
-    .Some(Rank { position, total })
-}
-
-priv fn parse_inline_rank(note_node: std.json.DocNode) -> Option<Rank> fails { hemo.core.Error } {
-    let .Some(pos_node) = note_node.get("rang") else {
-        return .None
+    let buckets: Vec<u32> = []
+    if node.get("buckets") is .Some(arr) && arr.is_array() {
+        let it = arr.elems()
+        while it.next(arr) is .Some(val) {
+            buckets.push(node_to_u32(val) ?? 0u32)
+        }
     }
-    let .Some(tot_node) = note_node.get("total") else {
-        return .None
-    }
-    if pos_node.is_null() || tot_node.is_null() {
-        return .None
-    }
-    let position = require_u32(note_node, "rang")?
-    let total = require_u32(note_node, "total")?
-    .Some(Rank { position, total })
+    .Some(Histogram {
+        sample_size: flex_u32(node, "n") ?? 0u32,
+        too_few_students: false,
+        buckets,
+    })
 }
