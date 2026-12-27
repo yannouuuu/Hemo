@@ -14,34 +14,14 @@ pub struct ApiException {
 /// Translates a Moodle `errorcode` and diagnostic `message` into a typed
 /// `hemo.core.Error` whose `MessageKey` renders cleanly in EN and FR.
 pub fn map_error(code: str, message: str) -> hemo.core.Error {
-    let detail = if message.is_empty() || message == code {
-        code.clone()
-    } else {
-        "${code}: ${message}"
-    }
-
-    if code == "invalidtoken"
-        || code == "expiredtoken"
-        || code == "requireloginerror"
-        || code == "servicerequireslogin"
-        || code == "webservice_invalid_token"
-    {
+    let detail = format_error_detail(code, message)
+    if is_auth_error_code(code) {
         hemo.core.Error.auth_expired(detail)
-    } else if code == "accessexception"
-        || code == "nopermissions"
-        || code == "webserviceaccessdenied"
-        || code == "cannotviewcourse"
-    {
+    } else if is_access_error_code(code) {
         hemo.core.Error.access_denied(detail)
-    } else if code == "invalidparameter"
-        || code == "missingparam"
-        || code == "invalidcourseid"
-    {
+    } else if is_input_error_code(code) {
         hemo.core.Error.invalid_input(.ErrorInvalidArgument, detail)
-    } else if code == "dml_missing_record_exception"
-        || code == "invalidrecord"
-        || code == "invalidrecordunknown"
-    {
+    } else if is_not_found_code(code) {
         hemo.core.Error.http_status(404, detail)
     } else {
         hemo.core.Error.http_status(400, detail)
@@ -59,16 +39,45 @@ pub fn check_exception(root: std.json.DocNode) fails { hemo.core.Error } {
 /// Parses a raw JSON payload and returns `.Some(Error)` when it contains a
 /// Moodle exception object, or `.None` for normal JSON payloads.
 pub fn parse_error_payload(raw_json: str) -> Option<hemo.core.Error> fails { hemo.core.Error } {
-    let doc = try {
-        std.json.Doc.parse(raw_json)?
-    } catch {
-        std.json.Bad { .. } => fail hemo.core.Error.parse("invalid Moodle JSON document")
-    }
+    let doc = parse_doc(raw_json)?
     if extract_exception(doc.root()) is .Some(ex) {
         .Some(map_error(ex.error_code, ex.message))
     } else {
         .None
     }
+}
+
+priv fn format_error_detail(code: str, message: str) -> str {
+    if message.is_empty() || message == code {
+        code.clone()
+    } else {
+        "${code}: ${message}"
+    }
+}
+
+priv fn is_auth_error_code(code: str) -> bool {
+    code == "invalidtoken"
+        || code == "expiredtoken"
+        || code == "requireloginerror"
+        || code == "servicerequireslogin"
+        || code == "webservice_invalid_token"
+}
+
+priv fn is_access_error_code(code: str) -> bool {
+    code == "accessexception"
+        || code == "nopermissions"
+        || code == "webserviceaccessdenied"
+        || code == "cannotviewcourse"
+}
+
+priv fn is_input_error_code(code: str) -> bool {
+    code == "invalidparameter" || code == "missingparam" || code == "invalidcourseid"
+}
+
+priv fn is_not_found_code(code: str) -> bool {
+    code == "dml_missing_record_exception"
+        || code == "invalidrecord"
+        || code == "invalidrecordunknown"
 }
 
 priv fn extract_exception(root: std.json.DocNode) -> Option<ApiException> {
@@ -79,15 +88,7 @@ priv fn extract_exception(root: std.json.DocNode) -> Option<ApiException> {
         return .None
     }
     let exception = ex_node.as_str() ?? "moodle_exception"
-    let error_code = if root.get("errorcode") is .Some(c) {
-        c.as_str() ?? "moodle_exception"
-    } else {
-        "moodle_exception"
-    }
-    let message = if root.get("message") is .Some(m) {
-        m.as_str() ?? error_code.clone()
-    } else {
-        error_code.clone()
-    }
+    let error_code = opt_str(root, "errorcode") ?? "moodle_exception"
+    let message = opt_str(root, "message") ?? error_code
     .Some(ApiException { exception, error_code, message })
 }

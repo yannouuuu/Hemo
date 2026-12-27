@@ -4,7 +4,6 @@
 namespace hemo.moodle
 
 /// Builds the `lib/ajax/service.php` endpoint URL for `method_name`.
-/// Appends `sesskey` automatically when `config.sesskey` is present.
 pub fn ajax_url(config: Config, method_name: str) -> str {
     let base = strip_trailing_slash(config.base_url)
     let encoded_method = percent_encode(method_name)
@@ -35,14 +34,9 @@ pub fn ajax_request_body(method_name: str, args_json: str) -> str fails { hemo.c
 }
 
 /// Unwraps a Moodle AJAX batch response (`[{"error":false,"data":...}]`),
-/// returning the serialized JSON of `data` or failing with a mapped
-/// `hemo.core.Error` when `error` is true.
+/// returning the serialized JSON of `data` or failing with a mapped error.
 pub fn unwrap_ajax_data(raw_json: str) -> str fails { hemo.core.Error } {
-    let doc = try {
-        std.json.Doc.parse(raw_json)?
-    } catch {
-        std.json.Bad { .. } => fail hemo.core.Error.parse("invalid Moodle AJAX JSON document")
-    }
+    let doc = parse_doc(raw_json)?
     let root = doc.root()
     if !root.is_array() {
         check_exception(root)?
@@ -51,52 +45,43 @@ pub fn unwrap_ajax_data(raw_json: str) -> str fails { hemo.core.Error } {
     let .Some(first) = root.at(0) else {
         fail hemo.core.Error.parse("empty Moodle AJAX response array")
     }
-    if first.get("error") is .Some(flag) && flag.as_bool() == .Some(true) {
-        if first.get("exception") is .Some(ex) {
-            let code = if ex.get("errorcode") is .Some(c) {
-                c.as_str() ?? "moodle_exception"
-            } else {
-                "moodle_exception"
-            }
-            let message = if ex.get("message") is .Some(m) {
-                m.as_str() ?? code.clone()
-            } else {
-                code.clone()
-            }
-            fail map_error(code, message)
-        }
-        fail hemo.core.Error.http_status(400, "Moodle AJAX service error")
-    }
+    check_ajax_entry_error(first)?
     let .Some(data) = first.get("data") else {
         fail hemo.core.Error.parse("missing 'data' field in Moodle AJAX response")
     }
     data.encode()
 }
 
-/// Parses `tool_mobile_get_public_config` (either raw AJAX envelope or unwrapped
+/// Parses `tool_mobile_get_public_config` (raw AJAX envelope or unwrapped
 /// `data` object) into `PublicConfig`.
 pub fn parse_public_config(raw_json: str) -> PublicConfig fails { hemo.core.Error } {
     let unwrapped = unwrap_if_ajax_batch(raw_json)?
-    let doc = try {
-        std.json.Doc.parse(unwrapped)?
-    } catch {
-        std.json.Bad { .. } => fail hemo.core.Error.parse("invalid Moodle public config JSON")
-    }
+    let doc = parse_doc(unwrapped)?
     let root = doc.root()
     check_exception(root)?
     if !root.is_object() {
         fail hemo.core.Error.parse("expected Moodle public config object")
     }
-
-    let cas_url = find_cas_provider_url(root)
     PublicConfig {
-        site_name: opt_str_field(root, "sitename") ?? "",
-        wwwroot: opt_str_field(root, "httpswwwroot") ?? (opt_str_field(root, "wwwroot") ?? ""),
-        lang: opt_str_field(root, "lang") ?? "en",
-        enable_webservices: opt_bool_field(root, "enablewebservices", false),
-        enable_mobile_webservice: opt_bool_field(root, "enablemobilewebservice", false),
-        cas_login_url: cas_url,
+        site_name: opt_str(root, "sitename") ?? "",
+        wwwroot: opt_str(root, "httpswwwroot") ?? (opt_str(root, "wwwroot") ?? ""),
+        lang: opt_str(root, "lang") ?? "en",
+        enable_webservices: opt_bool_or(root, "enablewebservices", false),
+        enable_mobile_webservice: opt_bool_or(root, "enablemobilewebservice", false),
+        cas_login_url: find_cas_provider_url(root),
     }
+}
+
+priv fn check_ajax_entry_error(entry: std.json.DocNode) fails { hemo.core.Error } {
+    if !(entry.get("error") is .Some(flag) && flag.as_bool() == .Some(true)) {
+        return
+    }
+    let .Some(ex) = entry.get("exception") else {
+        fail hemo.core.Error.http_status(400, "Moodle AJAX service error")
+    }
+    let code = opt_str(ex, "errorcode") ?? "moodle_exception"
+    let message = opt_str(ex, "message") ?? code
+    fail map_error(code, message)
 }
 
 priv fn unwrap_if_ajax_batch(raw_json: str) -> str fails { hemo.core.Error } {
@@ -118,7 +103,7 @@ priv fn find_cas_provider_url(root: std.json.DocNode) -> Option<str> {
     let first_url: Option<str> = .None
     let it = providers.elems()
     while it.next(providers) is .Some(item) {
-        if opt_str_field(item, "url") is .Some(url) {
+        if opt_str(item, "url") is .Some(url) {
             if url.contains("CAS") || url.contains("cas") {
                 return .Some(url)
             }
@@ -128,25 +113,4 @@ priv fn find_cas_provider_url(root: std.json.DocNode) -> Option<str> {
         }
     }
     first_url
-}
-
-priv fn opt_str_field(node: std.json.DocNode, key: str) -> Option<str> {
-    if node.get(key) is .Some(child) {
-        child.as_str()
-    } else {
-        .None
-    }
-}
-
-priv fn opt_bool_field(node: std.json.DocNode, key: str, fallback: bool) -> bool {
-    let .Some(child) = node.get(key) else {
-        return fallback
-    }
-    if child.as_bool() is .Some(flag) {
-        flag
-    } else if child.as_u64() is .Some(n) {
-        n != 0
-    } else {
-        fallback
-    }
 }
