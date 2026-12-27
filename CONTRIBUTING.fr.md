@@ -2,13 +2,13 @@
 
 # Contribuer à Hemo
 
-Merci de votre intérêt pour Hemo. Ce monorepo expérimental en Blood explore une architecture propre pilotée par effets algébriques ; chaque contribution doit respecter des règles strictes de sécurité, de lisibilité et d'isolation.
+Merci pour votre contribution à Hemo. L'objectif du dépôt est de couvrir l'ensemble des API universitaires en **100 % Blood**, propre et modulaire, tout en gardant une hygiène irréprochable sur les secrets et les données personnelles.
 
-## 1. Politique de sécurité et de données synthétiques
+## 1. Hygiène des identifiants et des données
 
-- **Aucune donnée étudiante réelle :** Ne commitez jamais de vrais noms, numéros étudiants, vraies notes, vraies absences, vrais jetons ni noms de domaine universitaires réels dans le code, les fixtures, les tests ou les issues.
-- **Aucun identifiant réel ni trafic TLS :** Les bibliothèques cryptographiques et TLS de Blood sont pré-alpha et non auditées. Conservez `caps: []` sur tous les packages bibliothèques (`hemo-core`, `hemo-scodoc`, `hemo-moodle`) et n'ajoutez jamais `.Net` ni de vrais identifiants dans `hemo-cli`.
-- Toutes les fixtures dans `fixtures/` doivent utiliser des identifiants manifestement fictifs (ex. `student-demo-01`, `example.test`, `mock.local`).
+- **Aucun secret dans Git :** Ne commitez jamais d'identifiants personnels, mots de passe, cookies de session, jetons Moodle ou données étudiantes réelles dans le code source, les fixtures, les tests ou les issues.
+- **Identifiants uniquement à l'exécution :** Les requêtes en direct lisent les identifiants depuis les variables d'environnement (`HEMO_MOODLE_TOKEN`, `HEMO_CAS_USER`, `HEMO_CAS_PASS`).
+- **Fixtures anonymisées :** Toutes les fixtures dans `fixtures/` utilisent des valeurs synthétiques (`student-demo-01`, `moodle.mock.local`, `example.test`).
 
 ## 2. Nommage des branches
 
@@ -24,31 +24,31 @@ Utilisez des noms de branches courts, en minuscules, séparés par des tirets et
 
 ## 3. Conventional Commits (strictement en anglais)
 
-Tous les messages de commit **doivent** être rédigés en anglais selon la spécification [Conventional Commits](https://www.conventionalcommits.org/) :
+Tous les messages de commit **doivent** être rédigés en anglais selon [Conventional Commits](https://www.conventionalcommits.org/) :
 
 ```text
 <type>(<portée-optionnelle>): <résumé impératif en minuscules>
 ```
 
 Types autorisés : `feat`, `fix`, `docs`, `refactor`, `test`, `ci`, `build`, `style`, `chore`.
-Portées courantes : `core`, `scodoc`, `moodle`, `cli`, `fixtures`, `site`.
+Portées courantes : `core`, `scodoc`, `moodle`, `live`, `cli`, `fixtures`, `site`.
 
 Gardez vos commits petits et atomiques — un seul sujet logique par commit.
 
 ## 4. Discipline des Pull Requests
 
-- **PRs petites et ciblées :** Une correction, une fonctionnalité ou un nouveau module par PR.
-- **100 % Blood :** Tous les packages, mocks, tests et scripts internes doivent rester écrits en Blood (aucun script Node, Python ou shell en dehors des étapes minimales de GitHub Actions). `site/` reste en HTML/CSS statique pur sans framework JS.
+- **PRs petites et ciblées :** Une correction, un endpoint ou un nouveau module par PR.
+- **100 % Blood :** Tous les packages, couches transport en direct, mocks, tests et outils internes restent écrits en Blood (aucun script Node, Python ou shell en dehors des étapes minimales de GitHub Actions). `site/` reste en HTML/CSS statique pur sans framework JS.
 - **i18n synchronisée :**
   - Chaque nouvelle erreur, ligne de log ou texte CLI doit passer par `hemo.core.MessageKey` avec ses traductions dans `i18n_en.blood` et `i18n_fr.blood`.
   - Toute modification de `README.md` ou `CONTRIBUTING.md` doit rester synchronisée avec `README.fr.md` et `CONTRIBUTING.fr.md`.
 
 ## 5. Lisibilité et isolation des modules
 
-- **Frontières strictes :** `hemo-core` doit rester 100 % agnostique (aucune référence à ScoDoc, Moodle ou un autre outil universitaire dans `packages/hemo-core/`). Les modules de services ne dépendent que de `hemo-core`, jamais entre eux.
-- **Parseurs purs, clients par effets :** Isoler la normalisation JSON pure dans `parse.blood` (sans clause `needs`) et les appels pilotés par effets dans `client.blood`.
-- **Fichiers lisibles :** Petits fichiers spécialisés, faible profondeur d'imbrication, visibilité explicite (`pub` / `priv`), commentaires `///` concis expliquant le *pourquoi*.
-- **Respect du lexique :** `blood-lint.json` active `{"lexicon": true}`. Chaque PR doit passer sans aucun avertissement de lint.
+- **Frontières strictes :** `hemo-core` doit rester 100 % agnostique (aucune référence à ScoDoc, Moodle ou un autre outil universitaire dans `packages/hemo-core/`). Les modules métier (`hemo-scodoc`, `hemo-moodle`) gardent `caps: []` et ne dépendent que de `hemo-core`. Le transport HTTPS/TLS/CAS en direct réside dans `hemo-live`.
+- **Parseurs purs, clients par effets :** Isoler la normalisation JSON pure dans `parse.blood` (sans clause `needs`) et les appels par effets dans `client.blood`.
+- **Fichiers lisibles :** Petits fichiers spécialisés, faible imbrication, visibilité explicite (`pub` / `priv`), commentaires `///` concis expliquant le *pourquoi*.
+- **Respect du lexique :** `blood-lint.json` active `{"lexicon": true}`. Chaque PR doit passer `blood lint` sans erreur ni avertissement.
 
 ## 6. Vérifications avant d'ouvrir une PR
 

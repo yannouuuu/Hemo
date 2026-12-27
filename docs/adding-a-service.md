@@ -1,12 +1,12 @@
 # Adding a New University Service Module
 
-Hemo is structured so adding a new university service (for example, `hemo-timetable` for ADE/iCal schedules or `hemo-card` for campus card balances) touches zero code in `hemo-scodoc` or `hemo-moodle` and rarely needs changes in `hemo-core`.
+Hemo is structured so adding a new university service (for example, `hemo-timetable` for ADE/iCal schedules or `hemo-card` for campus card balances) touches zero code in `hemo-scodoc`, `hemo-moodle`, or `hemo-core` — and automatically works in both live HTTPS (`hemo-live`) and offline mock (`hemo-core`) modes.
 
 ## Step-by-Step Guide
 
 ### 1. Create the package directory and manifest
 
-Create `packages/hemo-<service>/package.blood` with zero host capabilities and a single path dependency on `hemo-core`:
+Create `packages/hemo-<service>/package.blood` with `caps: []` and a single path dependency on `hemo-core`:
 
 ```blood
 Package {
@@ -18,19 +18,7 @@ Package {
 }
 ```
 
-Register it in root `workspace.blood`:
-
-```blood
-Workspace {
-    members: [
-        "packages/hemo-core",
-        "packages/hemo-scodoc",
-        "packages/hemo-moodle",
-        "packages/hemo-timetable",
-        "packages/hemo-cli",
-    ]
-}
-```
+Register it in root `workspace.blood`.
 
 ### 2. Define normalized strict types (`src/types.blood`)
 
@@ -43,31 +31,24 @@ Use `namespace hemo.<service>` and model clean domain types with `@derive(Eq, Sh
 
 - Parse raw upstream payloads using `std.json.Doc` / `std.json.Cursor`.
 - Keep parsers 100% pure (no `needs` clause); map wire errors to `hemo.core.Error.parse(...)`.
-- Never embed real student identifiers, university domains, or credentials.
 
 ### 4. Write effect-driven client functions (`src/client.blood`)
 
-- Expose URL builders (`pub fn ..._url(config: Config, ...) -> str`) so mock route setup and tests stay deterministic.
-- Delegate fetch/auth/cache/retry to `hemo.core.fetch_authenticated_cached`.
-- Emit structured logs via `hemo.core.log_info(.LogServiceFetch, ...)` and `.LogServiceParsed` (never hardcode log strings).
+- Expose URL builders (`pub fn ..._url(config: Config, ...) -> str`) so both live requests and mock routes share one source of truth.
+- Delegate fetch/auth/cache/retry to `hemo.core.fetch_authenticated_cached` (or `hemo.core.send_with_retry` for custom POST/AJAX calls).
+- Emit structured logs via `hemo.core.log_info(.LogServiceFetch, ...)` and `.LogServiceParsed`.
 
-### 5. Add strictly synthetic fixtures and tests
+### 5. Add anonymized test fixtures and unit tests
 
-- Place synthetic JSON payloads in `fixtures/<service>/` (use obviously fake aliases like `student-demo-01` and `example.test` hosts).
-- Add `packages/hemo-<service>/src/<service>_tests.blood` covering:
-  - pure parser edge cases (missing fields, malformed payloads, sentinel values),
-  - effect-mocked client calls (`Http.Mock`, `Auth.Memory`, `Cache.Memory`, `Retry.Immediate`, `Clock.Fixed`, `Logger.Memory`, `I18n.Catalog`).
+- Place synthetic JSON payloads in `fixtures/<service>/` (never commit real student records or credentials).
+- Add `packages/hemo-<service>/src/<service>_tests.blood` covering pure parser edge cases and effect-mocked client calls.
 
-### 6. Optionally wire into `hemo-cli`
+### 6. Wire into `hemo-cli` (both mock and `--live`)
 
-If the new service should appear in the offline demo CLI:
-
-1. Add the path dependency in `packages/hemo-cli/package.blood` (keep `caps: []` on the `Dep`).
-2. Add the subcommand and help entry in `packages/hemo-cli/src/args.blood` and mock routes in `packages/hemo-cli/src/demo.blood` (no edits to `hemo-core` required).
+1. Add the path dependency in `packages/hemo-cli/package.blood` (`caps: []`).
+2. Add subcommands in `packages/hemo-cli/src/args.blood`, mock routes in `packages/hemo-cli/src/demo.blood`, and live dispatch in `packages/hemo-cli/src/live.blood` (no edits to `hemo-core` required).
 
 ### 7. Verify everything
-
-Run the full Blood verification gate before opening a pull request:
 
 ```sh
 blood check

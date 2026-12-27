@@ -2,49 +2,43 @@
 
 # Hemo
 
-Une boîte à outils API universitaire modulaire et pilotée par effets algébriques, écrite **100 % en Blood**, pour les services universitaires (**Scodoc_Notes** et **Moodle**).
-
-> [!WARNING]
-> **Projet expérimental / Laboratoire — Ne pas utiliser en production**
->
-> Hemo est un dépôt expérimental conçu pour explorer les effets algébriques de [Blood](https://github.com/anomalyco/blood) (`service` / `layer` / `provide`), le plafond de capacités (`caps`) et une architecture monorepo modulaire.
->
-> - Blood (`0.0.24`) est en pré-alpha, sans garantie de rétrocompatibilité avant la `1.0`.
-> - Les bibliothèques cryptographiques et TLS de Blood ne sont pas auditées.
-> - **Hemo n'effectue aucun appel réseau réel et ne manipule aucun identifiant ni aucune donnée étudiante réelle.** Chaque bibliothèque déclare `caps: []` et `hemo-cli` exclut `.Net` à la compilation, en s'appuyant uniquement sur des handlers simulés hors-ligne et des fixtures JSON synthétiques.
+Une boîte à outils API universitaire modulaire et pilotée par effets algébriques, écrite **100 % en Blood**, pour les services universitaires (**Scodoc_Notes** et **Moodle**) — prenant en charge à la fois les **requêtes HTTPS/TLS 1.3 + SSO CAS en direct** via la pile `http` native de Blood et des **handlers simulés déterministes** pour les tests hors-ligne.
 
 ## Architecture
 
 ```text
 hemo/
-├── workspace.blood              # Manifeste du workspace Blood multi-packages
+├── workspace.blood              # Manifeste du workspace Blood et autorisations de capacités
+├── package.lock                 # Dépendances Blood verrouillées (http, tls, schedule)
 ├── blood-lint.json              # Règles de lint strictes du lexique Blood
 ├── packages/
-│   ├── hemo-core/               # Effets algébriques, erreurs typées, flux CAS, i18n (EN/FR), mocks (caps: [])
+│   ├── hemo-core/               # Effets algébriques, erreurs typées, CAS, i18n (EN/FR), mocks (caps: [])
 │   ├── hemo-scodoc/             # Types normalisés Scodoc_Notes, parseurs purs & client par effets (caps: [])
-│   ├── hemo-moodle/             # Wrappers ergonomiques masquant le REST legacy Moodle (caps: [])
-│   └── hemo-cli/                # CLI JSON hors-ligne branchée sur les mocks (caps: [.Fs, .Env, .Stdio])
+│   ├── hemo-moodle/             # Moodle REST + AJAX/CAS, encodeur de paramètres, erreurs & client (caps: [])
+│   ├── hemo-live/               # Couches HTTPS/TLS 1.3 natives Blood, CookieJar, redirections & login CAS
+│   └── hemo-cli/                # CLI JSON EN/FR exécutant `--live` HTTPS ou les fixtures simulées
 ├── fixtures/
-│   ├── scodoc/                  # Payloads JSON Scodoc_Notes strictement synthétiques
-│   └── moodle/                  # Payloads JSON Moodle REST strictement synthétiques
+│   ├── scodoc/                  # Fixtures JSON Scodoc_Notes anonymisées
+│   └── moodle/                  # Fixtures JSON Moodle REST & AJAX anonymisées
 ├── docs/
-│   ├── architecture.md          # Câblage des effets, capacités & choix d'architecture
+│   ├── architecture.md          # Câblage des effets, couches live vs. mock & choix d'architecture
 │   └── adding-a-service.md      # Guide pour ajouter un nouveau service universitaire
 └── site/                        # Page d'accueil Bento monochrome minimale (HTML/CSS statique, EN | FR)
 ```
 
 ## Modules
 
-| Package | Dépendances | Capacités (`caps`) | Rôle |
-|---|---|---|---|
-| [`hemo-core`](packages/hemo-core/) | `std` uniquement | `[]` | Effets algébriques agnostiques (`Http`, `Auth`, `Cache`, `Retry`, `Clock`, `Logger`, `I18n`), type `Error`, flux CAS, catalogues EN/FR, handlers mock réutilisables et chargeur de fixtures |
-| [`hemo-scodoc`](packages/hemo-scodoc/) | `hemo-core` | `[]` | Types stricts normalisés (`SemesterSummary`, `Bulletin`, `TeachingUnit`, `ModuleSummary`, `Evaluation`, `Rank`, `AbsenceReport`), parseurs JSON purs et client par effets |
-| [`hemo-moodle`](packages/hemo-moodle/) | `hemo-core` | `[]` | Types ergonomiques (`Course`, `Assignment`, `CourseFile`, `Announcement`), détection des exceptions HTTP 200, aplatissement JSON et client par effets |
-| [`hemo-cli`](packages/hemo-cli/) | `hemo-core`, `hemo-scodoc`, `hemo-moodle` | `[.Fs, .Env, .Stdio]` | CLI légère multilingue produisant une sortie JSON propre à partir des fixtures synthétiques et handlers mock |
+| Package | Dépendances | Rôle |
+|---|---|---|
+| [`hemo-core`](packages/hemo-core/) | `std` uniquement | Effets algébriques agnostiques (`Http`, `Auth`, `Cache`, `Retry`, `Clock`, `Logger`, `I18n`), type `Error`, flux CAS, catalogues EN/FR, handlers mock réutilisables et chargeur de fixtures |
+| [`hemo-scodoc`](packages/hemo-scodoc/) | `hemo-core` | Types stricts normalisés (`SemesterSummary`, `Bulletin`, `TeachingUnit`, `ModuleSummary`, `Evaluation`, `Rank`, `AbsenceReport`), parseurs JSON purs et client par effets |
+| [`hemo-moodle`](packages/hemo-moodle/) | `hemo-core` | Types ergonomiques (`PublicConfig`, `MoodleUser`, `Course`, `CourseSection`, `ModuleItem`, `FileAttachment`, `Assignment`, `Announcement`), encodeur `wsfunction`, transport REST + AJAX/CAS et mapping d'erreurs |
+| [`hemo-live`](packages/hemo-live/) | `hemo-core`, `http` | Couches transport 100 % Blood (`Http.Live`, `Clock.Live`, `Retry.Live`, `Auth.Static`, `Auth.Anonymous`) et connexion SSO Apereo CAS / extraction `sesskey` |
+| [`hemo-cli`](packages/hemo-cli/) | tous les packages | CLI JSON légère EN/FR branchée sur `hemo-live` (`--live`) ou sur les fixtures synthétiques |
 
-Les consommateurs n'importent que les modules dont ils ont besoin (`hemo-core` + `hemo-scodoc` ou `hemo-core` + `hemo-moodle`), et l'ajout d'un nouveau service universitaire (emploi du temps, carte campus, restauration, etc.) ne modifie aucun service existant.
+Les consommateurs n'importent que les modules utiles (`hemo-core` + `hemo-scodoc` ou `hemo-core` + `hemo-moodle`, plus `hemo-live` pour exécuter des requêtes HTTPS réelles).
 
-## Démarrage rapide (démo locale simulée)
+## Démarrage rapide
 
 ### Prérequis
 
@@ -54,37 +48,55 @@ Les consommateurs n'importent que les modules dont ils ont besoin (`hemo-core` +
 ### Vérifier le workspace
 
 ```sh
+blood pkg fetch
 blood check
 blood lint
 blood test
 ```
 
-### Lancer la CLI simulée hors-ligne
+### Requêtes HTTPS en direct 100 % Blood (`--live`)
+
+```sh
+# Découverte publique d'un serveur Moodle en direct via Blood TLS 1.3
+blood run hemo.cli.main -- moodle public-config --live --url https://moodle.example.edu --lang fr --logs
+
+# Requêtes authentifiées avec un jeton Web Services Moodle (mode REST)
+HEMO_MOODLE_URL="https://moodle.example.edu" \
+HEMO_MOODLE_TOKEN="<votre-jeton>" \
+blood run hemo.cli.main -- moodle courses --live --lang fr
+
+# Requêtes authentifiées via SSO CAS universitaire (mode AJAX + MoodleSession + sesskey)
+HEMO_MOODLE_URL="https://moodle.example.edu" \
+HEMO_CAS_USER="<votre-identifiant>" \
+HEMO_CAS_PASS="<votre-mot-de-passe>" \
+blood run hemo.cli.main -- moodle courses --live --lang fr
+```
+
+### Démo simulée hors-ligne
 
 ```sh
 # Afficher l'aide localisée (anglais par défaut, français avec --lang fr)
 blood run hemo.cli.main -- --help
 blood run hemo.cli.main -- --help --lang fr
 
-# Lancer la démo combinée ScoDoc + Moodle (montre les statistiques de cache)
+# Lancer la démo combinée ScoDoc + Moodle
 blood run hemo.cli.main -- demo --lang fr
 
-# Consulter le relevé Scodoc_Notes en français avec les logs structurés d'effets
+# Interroger chaque service simulé
 blood run hemo.cli.main -- scodoc bulletin --semester S3 --lang fr --logs
-
-# Consulter les cours, devoirs, fichiers ou annonces Moodle
-blood run hemo.cli.main -- moodle courses --lang fr
+blood run hemo.cli.main -- moodle site-info --lang fr
+blood run hemo.cli.main -- moodle contents --course 101 --lang fr
 blood run hemo.cli.main -- moodle assignments --course 101 --lang fr
-blood run hemo.cli.main -- moodle files --course 101 --lang fr
-blood run hemo.cli.main -- moodle announcements --course 101 --lang fr
+blood run hemo.cli.main -- moodle announcements --lang fr
 ```
 
-Vous pouvez aussi définir `HEMO_LANG=fr` dans votre environnement pour changer la langue par défaut de la CLI.
+Définissez `HEMO_LANG=fr` dans votre environnement pour changer la langue par défaut de la CLI.
 
 ## Documentation
 
 - [Architecture & câblage des effets (EN)](docs/architecture.md)
 - [Ajouter un nouveau service universitaire (EN)](docs/adding-a-service.md)
+- [Documentation `hemo-moodle`](packages/hemo-moodle/README.fr.md) ([EN](packages/hemo-moodle/README.md))
 - [Guide de contribution](CONTRIBUTING.fr.md) ([English version](CONTRIBUTING.md))
 - [Guide pour agents IA (EN)](AGENT.md)
 - [Page d'accueil statique monochrome](site/fr/index.html)
