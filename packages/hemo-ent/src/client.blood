@@ -1,0 +1,498 @@
+/// Unified multi-provider ENT client facade (`hemo.ent`).
+/// Resolves the portal engine (`.Auto` detection or explicit `ProviderKind`)
+/// and dispatches each read or CRUD operation to the matching adapter under
+/// `src/providers/<engine>/`.
+namespace hemo.ent
+
+/// Probes `config.base_url` without credentials, detects the ENT portal engine
+/// (when `config.provider == .Auto`), caches the detected provider, and returns
+/// normalized `PortalInfo` (provider kind, capabilities, login URL, public links).
+pub fn discover_portal_info(
+    config: Config,
+) -> PortalInfo needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = "${strip_trailing_slash(config.base_url)}/"
+    hemo.core.log_info(.LogServiceFetch, url)
+    let resp = hemo.core.send_with_retry(hemo.core.HttpRequest.get(url))?
+    let resolved = if !(config.provider is .Auto) {
+        config.provider
+    } else {
+        let .Some(detected) = detect_provider_from_html(resp.body) else {
+            fail hemo.core.Error.unsupported("unable to detect supported ENT engine at ${config.base_url}")
+        }
+        hemo.core.Cache.put("ent:provider:${config.base_url}", detected.code(), config.cache_ttl_ms)
+        detected
+    }
+    let info = match resolved {
+        .Typo3Portal => hemo.ent.typo3.parse_portal_info(config.base_url, resp.body)
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+    hemo.core.log_info(.LogServiceParsed, "ent:portal_info")
+    info
+}
+
+pub fn get_dashboard(
+    config: Config,
+) -> Dashboard needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.get_dashboard(config)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn get_apps(
+    config: Config,
+) -> AppCatalog needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.get_apps(config)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn get_news(
+    config: Config,
+) -> Vec<NewsItem> needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.get_news(config)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn get_moodle_courses(
+    config: Config,
+) -> Vec<MoodleCourseLink> needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.get_moodle_courses(config)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn list_tasks(
+    config: Config,
+) -> Vec<TodoTask> needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    get_dashboard(config)?.tasks
+}
+
+pub fn list_bookmarks(
+    config: Config,
+) -> Vec<Bookmark> needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    get_dashboard(config)?.bookmarks
+}
+
+pub fn list_spaces(
+    config: Config,
+) -> SpaceCatalog needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.list_spaces(config)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn get_preferences(
+    config: Config,
+) -> DashboardPreferences needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.get_preferences(config)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn add_favorite_app(
+    config: Config,
+    app_id: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.add_favorite_app(config, app_id)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn remove_favorite_app(
+    config: Config,
+    app_id: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.remove_favorite_app(config, app_id)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn reorder_favorite_apps(
+    config: Config,
+    app_ids: [str],
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.reorder_favorite_apps(config, app_ids)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn refresh_moodle_courses_cache(
+    config: Config,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.refresh_moodle_courses_cache(config)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn save_task(
+    config: Config,
+    input: TodoTaskInput,
+) -> TodoActionResult needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.save_task(config, input)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn set_task_done(
+    config: Config,
+    task_id: str,
+    done: bool,
+) -> TodoActionResult needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.set_task_done(config, task_id, done)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn delete_task(
+    config: Config,
+    task_id: str,
+) -> TodoActionResult needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.delete_task(config, task_id)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn sort_tasks(
+    config: Config,
+    task_ids: [str],
+) -> TodoActionResult needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.sort_tasks(config, task_ids)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn dismiss_task_reminders(
+    config: Config,
+) -> TodoActionResult needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.dismiss_task_reminders(config)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn create_bookmark(
+    config: Config,
+    page_id: str,
+    sys_id: str,
+    title: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.create_bookmark(config, page_id, sys_id, title)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn delete_bookmark_by_page(
+    config: Config,
+    page_id: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.delete_bookmark_by_page(config, page_id)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn delete_bookmark_from_home(
+    config: Config,
+    signet_id: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.delete_bookmark_from_home(config, signet_id)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn subscribe_space(
+    config: Config,
+    space_id: str,
+    csrf_token: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.subscribe_space(config, space_id, csrf_token)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn unsubscribe_space(
+    config: Config,
+    space_id: str,
+    csrf_token: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.unsubscribe_space(config, space_id, csrf_token)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn add_dashboard_widget(
+    config: Config,
+    widget_id: str,
+    csrf_token: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.add_dashboard_widget(config, widget_id, csrf_token)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn remove_dashboard_widget(
+    config: Config,
+    widget_id: str,
+    csrf_token: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.remove_dashboard_widget(config, widget_id, csrf_token)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn reorder_dashboard(
+    config: Config,
+    columns: Vec<Vec<str>>,
+    moved_id: str,
+    csrf_token: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.reorder_dashboard(config, columns, moved_id, csrf_token)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}
+
+pub fn logout(
+    config: Config,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    match resolve_provider(config)? {
+        .Typo3Portal => hemo.ent.typo3.logout(config)?
+        .Auto => fail hemo.core.Error.unsupported("unresolved ENT provider")
+    }
+}

@@ -1,0 +1,268 @@
+/// Shared pure HTML scanning, entity decoding, URL normalization, and RFC 3986
+/// encoding helpers reused across all ENT provider adapters.
+namespace hemo.ent
+
+/// Decodes common HTML entities found across university ENT templates.
+pub fn decode_html_entities(raw: str) -> str {
+    raw
+        .replace("&amp;", "&")
+        .replace("&#039;", "'")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+        .replace("\u{00A0}", " ")
+}
+
+/// Strips HTML tags and collapses whitespace into a single trimmed string.
+pub fn strip_html_tags(fragment: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(fragment.len())
+    let in_tag = false
+    let prev_space = true
+    for i in 0..fragment.len() {
+        let b = fragment.byte(i)
+        if b == '<' {
+            in_tag = true
+        } else if b == '>' {
+            in_tag = false
+        } else if !in_tag {
+            let is_ws = b == ' ' || b == '\n' || b == '\r' || b == '\t'
+            if is_ws {
+                if !prev_space {
+                    out.push_byte(' ')
+                    prev_space = true
+                }
+            } else {
+                out.push_byte(b)
+                prev_space = false
+            }
+        }
+    }
+    let text = out.to_str() ?? ""
+    decode_html_entities(text).trim()
+}
+
+/// Extracts an HTML attribute (`attr="..."` or `attr='...'`) from `fragment`.
+pub fn extract_attr(fragment: str, attr: str) -> Option<str> {
+    if find_attr_quoted(fragment, "${attr}=\"", '"') is .Some(v) {
+        return .Some(decode_html_entities(v))
+    }
+    if find_attr_quoted(fragment, "${attr}='", '\'') is .Some(v) {
+        return .Some(decode_html_entities(v))
+    }
+    .None
+}
+
+/// Extracts the inner HTML of the first `<tag ...>...</tag>` from `from_pos`.
+pub fn extract_tag_inner(html: str, tag: str, from_pos: u64) -> Option<str> {
+    let .Some(start) = find_substr_from(html, "<${tag}", from_pos) else { return .None }
+    let .Some(gt) = find_byte_from(html, start, '>') else { return .None }
+    let body_start = gt + 1
+    let .Some(close_pos) = find_matching_close(html, tag, body_start) else { return .None }
+    let inner: view str = html[body_start..close_pos]
+    .Some(inner.to_owned())
+}
+
+/// Collects every balanced `<tag ...>` element whose opening tag contains `marker`.
+pub fn collect_elements_by_marker(html: str, tag: str, marker: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cursor: u64 = 0
+    while cursor < html.len() {
+        let .Some(hit) = find_substr_from(html, marker, cursor) else { break }
+        let .Some(open_pos) = find_opening_tag_back(html, tag, hit) else {
+            cursor = hit + marker.len()
+            continue
+        }
+        let .Some(gt) = find_byte_from(html, open_pos, '>') else { break }
+        if gt < hit {
+            cursor = hit + marker.len()
+            continue
+        }
+        if extract_balanced_element(html, tag, open_pos) is .Some((elem, next_pos)) {
+            out.push(elem)
+            cursor = next_pos
+        } else {
+            cursor = hit + marker.len()
+        }
+    }
+    out
+}
+
+/// Extracts the opening `<...>` slice starting at `open_pos`.
+pub fn opening_tag_slice(html: str, open_pos: u64) -> str {
+    let .Some(gt) = find_byte_from(html, open_pos, '>') else { return "" }
+    let slice: view str = html[open_pos..(gt + 1)]
+    slice.to_owned()
+}
+
+/// Extracts clean text from the first `<tag>` containing `marker` in `fragment`.
+pub fn extract_text_by_marker(fragment: str, tag: str, marker: str) -> str {
+    let elems = collect_elements_by_marker(fragment, tag, marker)
+    if elems.is_empty() { "" } else { strip_html_tags(elems[0]) }
+}
+
+/// Resolves a relative portal href (`/path`, `?query`) against `base_url`.
+pub fn resolve_portal_url(base_url: str, href: str) -> str {
+    let decoded = decode_html_entities(href).trim()
+    if decoded.is_empty() {
+        return ""
+    }
+    if decoded.starts_with("http://") || decoded.starts_with("https://") {
+        return decoded
+    }
+    let root = strip_trailing_slash(base_url)
+    if decoded.starts_with("/") {
+        "${root}${decoded}"
+    } else {
+        "${root}/${decoded}"
+    }
+}
+
+/// Percent-encodes UTF-8 bytes according to RFC 3986 unreserved characters.
+pub fn percent_encode(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if is_unreserved_byte(b) {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex_upper((b >> 4) & 0x0f))
+            out.push_byte(hex_upper(b & 0x0f))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Joins and percent-encodes items as a comma-separated query parameter.
+pub fn join_encoded_csv(items: [str]) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..items.len() {
+        if i > 0 {
+            out.push_str("%2C")
+        }
+        out.push_str(percent_encode(items[i]))
+    }
+    out.to_str() ?? ""
+}
+
+/// Strips a single trailing `/` when present.
+pub fn strip_trailing_slash(url: str) -> str {
+    if url.ends_with("/") && url.len() > 1 {
+        let trimmed: view str = url[0..(url.len() - 1)]
+        trimmed.to_owned()
+    } else {
+        url.clone()
+    }
+}
+
+pub fn parse_u64_opt(raw: str) -> Option<u64> {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() { return .None }
+    try { .Some(std.num.parse_u64(trimmed)?) } catch {
+        std.Malformed { .. } => .None
+        std.Overflow { .. } => .None
+    }
+}
+
+pub fn parse_u32_opt(raw: str) -> Option<u32> {
+    let .Some(val) = parse_u64_opt(raw) else { return .None }
+    if val <= std.u32.MAX_U64 { .Some(val.to_u32()) } else { .None }
+}
+
+pub fn find_substr_from(haystack: str, needle: str, from_pos: u64) -> Option<u64> {
+    if from_pos >= haystack.len() { return .None }
+    try { .Some(haystack.find_from(needle, from_pos)?) } catch { NotFound { .. } => .None }
+}
+
+pub fn find_opening_tag_back(html: str, tag: str, pos: u64) -> Option<u64> {
+    let i = if pos >= html.len() { html.len() } else { pos }
+    let prefix = "<${tag}"
+    while i > 0 {
+        i -= 1
+        if html.byte(i) == '<' {
+            if starts_with_at(html, i, prefix) {
+                let after = i + prefix.len()
+                if after < html.len() && is_tag_delim(html.byte(after)) {
+                    return .Some(i)
+                }
+            }
+            return .None
+        }
+    }
+    .None
+}
+
+priv fn extract_balanced_element(html: str, tag: str, open_pos: u64) -> Option<(str, u64)> {
+    let .Some(gt) = find_byte_from(html, open_pos, '>') else { return .None }
+    let .Some(close_start) = find_matching_close(html, tag, gt + 1) else { return .None }
+    let close_tag = "</${tag}>"
+    let end_pos = close_start + close_tag.len()
+    let slice: view str = html[open_pos..end_pos]
+    .Some((slice.to_owned(), end_pos))
+}
+
+priv fn find_byte_from(text: str, from_pos: u64, target: u8) -> Option<u64> {
+    let i = from_pos
+    while i < text.len() {
+        if text.byte(i) == target { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+priv fn find_attr_quoted(fragment: str, prefix: str, quote: u8) -> Option<str> {
+    let .Some(pos) = find_substr_from(fragment, prefix, 0) else { return .None }
+    let val_start = pos + prefix.len()
+    let .Some(val_end) = find_byte_from(fragment, val_start, quote) else { return .None }
+    let slice: view str = fragment[val_start..val_end]
+    .Some(slice.to_owned())
+}
+
+priv fn find_matching_close(html: str, tag: str, start_pos: u64) -> Option<u64> {
+    let open_pat = "<${tag}"
+    let close_pat = "</${tag}>"
+    let depth: u64 = 1
+    let pos = start_pos
+    while pos < html.len() {
+        let .Some(c_pos) = find_substr_from(html, close_pat, pos) else { return .None }
+        if find_substr_from(html, open_pat, pos) is .Some(o_pos) && o_pos < c_pos {
+            let after = o_pos + open_pat.len()
+            if after < html.len() && is_tag_delim(html.byte(after)) { depth += 1 }
+            pos = o_pos + open_pat.len()
+        } else {
+            depth -= 1
+            if depth == 0 { return .Some(c_pos) }
+            pos = c_pos + close_pat.len()
+        }
+    }
+    .None
+}
+
+priv fn starts_with_at(haystack: str, offset: u64, prefix: str) -> bool {
+    if offset + prefix.len() > haystack.len() { return false }
+    for i in 0..prefix.len() {
+        if haystack.byte(offset + i) != prefix.byte(i) { return false }
+    }
+    true
+}
+
+priv fn is_tag_delim(b: u8) -> bool {
+    b == ' ' || b == '>' || b == '\n' || b == '\r' || b == '\t' || b == '/'
+}
+
+priv fn is_unreserved_byte(b: u8) -> bool {
+    (b >= 'A' && b <= 'Z')
+        || (b >= 'a' && b <= 'z')
+        || (b >= '0' && b <= '9')
+        || b == '-'
+        || b == '_'
+        || b == '.'
+        || b == '~'
+}
+
+priv fn hex_upper(nibble: u8) -> u8 {
+    if nibble < 10 { '0' + nibble } else { 'A' + (nibble - 10) }
+}

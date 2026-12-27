@@ -84,3 +84,12 @@ test "parse_curl_response extracts body, HTTP status, and post-redirect URL" {
     assert is_tls_version_alert("tls handshake: Error.Alert { code: 70, at: Phase.ServerHello }")
     assert !is_tls_version_alert("connection refused")
 }
+
+test "resolve_redirect_location handles absolute, root-relative, and sibling paths" {
+    assert resolve_redirect_location("https://ent.mock.local/?cmd=CASLOG", "https://cas.mock.local/login?s=1")
+        == "https://cas.mock.local/login?s=1"
+    assert resolve_redirect_location("https://ent.mock.local/app/home", "/services/doAuth.php")
+        == "https://ent.mock.local/services/doAuth.php"
+    assert resolve_redirect_location("https://cas.mock.local/idp/login?s=1", "verify")
+        == "https://cas.mock.local/idp/verify"
+}

@@ -6,6 +6,7 @@ namespace hemo.cli
 priv enum Command {
     Help
     Demo
+    Universities
     ScodocProbe
     ScodocInit
     ScodocSemesters
@@ -19,6 +20,15 @@ priv enum Command {
     MoodleAssignments
     MoodleFiles
     MoodleAnnouncements
+    EntProbe
+    EntDashboard
+    EntApps
+    EntNews
+    EntCourses
+    EntTasks
+    EntBookmarks
+    EntSpaces
+    EntPreferences
 }
 
 priv struct CliOptions {
@@ -26,6 +36,9 @@ priv struct CliOptions {
     locale: hemo.core.Locale
     live: bool
     base_url: str
+    university: str
+    unit: str
+    ent_provider: hemo.ent.ProviderKind
     fixtures_dir: str
     semester_id: str
     course_id: u64
@@ -38,6 +51,9 @@ priv struct ArgParseState {
     locale: hemo.core.Locale
     live: bool = false
     base_url: str = ""
+    university: str = ""
+    unit: str = ""
+    ent_provider: hemo.ent.ProviderKind = .Auto
     fixtures_dir: str = "fixtures"
     semester_id: str = ""
     course_id: u64 = 101
@@ -60,11 +76,19 @@ priv fn parse_args(
         i += consume_token(args, i, mut state)?
     }
     let command = if state.show_help { Command.Help } else { resolve_command(state.positionals)? }
+    let university = if command is .Universities && state.university.is_empty() && state.positionals.len() > 1 {
+        state.positionals[1].clone()
+    } else {
+        state.university
+    }
     CliOptions {
         command,
         locale: state.locale,
         live: state.live,
         base_url: state.base_url,
+        university,
+        unit: state.unit,
+        ent_provider: state.ent_provider,
         fixtures_dir: state.fixtures_dir,
         semester_id: state.semester_id,
         course_id: state.course_id,
@@ -82,6 +106,14 @@ priv fn is_scodoc_command(command: Command) -> bool {
     }
 }
 
+/// Returns true when `command` targets the ENT portal module.
+priv fn is_ent_command(command: Command) -> bool {
+    match command {
+        .EntProbe | .EntDashboard | .EntApps | .EntNews | .EntCourses | .EntTasks | .EntBookmarks | .EntSpaces | .EntPreferences => true
+        _ => false
+    }
+}
+
 /// Renders localized CLI usage instructions using `hemo.core.I18n`.
 priv fn render_help() -> str needs { hemo.core.I18n } {
     let banner = hemo.core.I18n.translate(.CliBanner)
@@ -89,8 +121,8 @@ priv fn render_help() -> str needs { hemo.core.I18n } {
     let header = hemo.core.I18n.translate(.CliUsageHeader)
     let cmd_label = hemo.core.I18n.translate(.CliUsageCommands)
     let flags = hemo.core.I18n.translate(.CliUsageFlags)
-    let services = "demo | scodoc <probe|init|semesters|bulletin|absences|histograms> | moodle <public-config|site-info|courses|contents|assignments|files|announcements>"
-    "${banner}\n${note}\n\n${header}\n${cmd_label}: ${services}\n${flags}  --semester <id>  --course <id>\n"
+    let services = "demo | universities [query] | scodoc <probe|init|semesters|bulletin|absences|histograms> | moodle <public-config|site-info|courses|contents|assignments|files|announcements> | ent <probe|dashboard|apps|news|courses|tasks|bookmarks|spaces|preferences>"
+    "${banner}\n${note}\n\n${header}\n${cmd_label}: ${services}\n${flags}  -u/--university <id>  --unit <id>  --provider <auto|typo3>  --semester <id>  --course <id>\n"
 }
 
 priv fn consume_token(
@@ -135,6 +167,12 @@ priv fn apply_value_flag(
     let flag = args[index]
     if flag == "--url" {
         state.base_url = next_value(args, index, flag)?
+    } else if flag == "--university" || flag == "-u" {
+        state.university = next_value(args, index, flag)?
+    } else if flag == "--unit" {
+        state.unit = next_value(args, index, flag)?
+    } else if flag == "--provider" {
+        state.ent_provider = hemo.ent.ProviderKind.from_str(next_value(args, index, flag)?)?
     } else if flag == "--lang" {
         state.locale = hemo.core.Locale.from_str(next_value(args, index, flag)?)?
     } else if flag == "--fixtures" {
@@ -181,11 +219,17 @@ priv fn resolve_command(positionals: Vec<str>) -> Command fails { hemo.core.Erro
         }
         return .Demo
     }
+    if first == "universities" || first == "univs" {
+        return .Universities
+    }
     if first == "scodoc" {
         return resolve_scodoc_command(positionals)?
     }
     if first == "moodle" {
         return resolve_moodle_command(positionals)?
+    }
+    if first == "ent" {
+        return resolve_ent_command(positionals)?
     }
     fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, first)
 }
@@ -233,5 +277,33 @@ priv fn resolve_moodle_command(positionals: Vec<str>) -> Command fails { hemo.co
         .MoodleAnnouncements
     } else {
         fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "moodle $sub")
+    }
+}
+
+priv fn resolve_ent_command(positionals: Vec<str>) -> Command fails { hemo.core.Error } {
+    if positionals.len() < 2 {
+        return .EntDashboard
+    }
+    let sub = positionals[1]
+    if sub == "probe" {
+        .EntProbe
+    } else if sub == "dashboard" || sub == "home" {
+        .EntDashboard
+    } else if sub == "apps" || sub == "applications" {
+        .EntApps
+    } else if sub == "news" || sub == "actualites" {
+        .EntNews
+    } else if sub == "courses" {
+        .EntCourses
+    } else if sub == "tasks" || sub == "todos" {
+        .EntTasks
+    } else if sub == "bookmarks" || sub == "signets" {
+        .EntBookmarks
+    } else if sub == "spaces" || sub == "espaces" {
+        .EntSpaces
+    } else if sub == "preferences" || sub == "prefs" {
+        .EntPreferences
+    } else {
+        fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "ent $sub")
     }
 }

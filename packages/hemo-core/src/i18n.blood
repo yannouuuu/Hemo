@@ -46,6 +46,7 @@ pub enum MessageKey {
     ErrorInvalidLocale
     ErrorInvalidArgument
     ErrorUnknownCommand
+    ErrorUnsupported
 
     LogHttpRequest
     LogHttpRetry

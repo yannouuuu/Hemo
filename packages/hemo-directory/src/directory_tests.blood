@@ -1,0 +1,87 @@
+/// Unit tests for `hemo-directory`: resolution by id/alias, typed config
+/// builders, search filtering, error cases, and runtime custom registration.
+namespace hemo.directory
+
+test "resolve matches canonical id and aliases case-insensitively" {
+    let by_id = resolve("lille")?
+    assert by_id.id == "lille"
+    assert by_id.country == "FR"
+
+    let by_upper = resolve("LILLE")?
+    assert by_upper.id == "lille"
+
+    let by_alias = resolve("univ-lille")?
+    assert by_alias.id == "lille"
+
+    let by_short = resolve("ULille")?
+    assert by_short.id == "lille"
+
+    let missing = try resolve("unknown-campus")
+    assert missing.is_err()
+    if missing is .Err(err) {
+        assert err.kind == .InvalidInput
+    }
+}
+
+test "resolved university produces ready-to-use ent, moodle, and scodoc configs" {
+    let lille = resolve("lille")?
+
+    let ent = lille.ent_config()?
+    assert ent.base_url == "https://ent.univ-lille.fr"
+    assert ent.provider == .Typo3Portal
+
+    let moodle = lille.moodle_config()?
+    assert moodle.base_url == "https://moodle.univ-lille.fr"
+
+    let default_scodoc = lille.scodoc_config("")?
+    assert default_scodoc.base_url == "https://iuta-bulletin.univ-lille.fr"
+
+    let explicit_scodoc = lille.scodoc_config("IUTA")?
+    assert explicit_scodoc.base_url == "https://iuta-bulletin.univ-lille.fr"
+
+    let bad_unit = try lille.scodoc_config("nonexistent")
+    assert bad_unit.is_err()
+}
+
+test "registry supports search, custom registration, overrides, and unsupported services" {
+    let reg = Registry.builtin()
+    assert reg.search("lille").len() == 1
+    assert reg.search("nowhere").is_empty()
+
+    reg.register(University {
+        id: "demo-univ",
+        aliases: ["demo"],
+        name: "Demo Campus",
+        country: "FR",
+        city: "Lyon",
+        ent: .Some(EntPreset { base_url: "https://ent.demo.local", provider: .Auto }),
+    })
+
+    let custom = reg.resolve("demo")?
+    assert custom.ent_config()?.base_url == "https://ent.demo.local"
+    assert custom.ent_config()?.provider == .Auto
+
+    let no_moodle = try custom.moodle_config()
+    assert no_moodle.is_err()
+    if no_moodle is .Err(err) {
+        assert err.kind == .Unsupported
+    }
+
+    let no_scodoc = try custom.scodoc_config("")
+    assert no_scodoc.is_err()
+    if no_scodoc is .Err(err) {
+        assert err.kind == .Unsupported
+    }
+
+    // Re-registering the same id replaces the previous entry cleanly.
+    reg.register(University {
+        id: "demo-univ",
+        name: "Demo Campus Updated",
+        country: "FR",
+        city: "Lyon",
+        moodle: .Some(MoodlePreset { base_url: "https://moodle.demo.local" }),
+    })
+    let updated = reg.resolve("demo-univ")?
+    assert updated.name == "Demo Campus Updated"
+    assert updated.moodle_config()?.base_url == "https://moodle.demo.local"
+}

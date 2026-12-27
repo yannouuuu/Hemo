@@ -1,0 +1,234 @@
+/// Unit and mock-handler tests for multi-provider `hemo-ent`, covering auto
+/// provider detection, capabilities, unsupported portal errors, and the TYPO3
+/// adapter (discovery, dashboard, apps, news, Moodle links, Todo JSON CRUD,
+/// bookmarks, thematic spaces, preferences, CSRF tokens, and retries).
+namespace hemo.ent
+
+priv fn sample_config() -> Config {
+    Config { base_url: "https://ent.example.test", provider: .Typo3Portal, cache_ttl_ms: 60_000 }
+}
+
+priv fn sample_auth() -> hemo.core.AuthTable {
+    hemo.core.AuthTable.new().with_session(hemo.core.AuthSession {
+        service_id: "ent",
+        kind: .CookieJar,
+        token: "PHPSESSID=synthetic-ent-session",
+        expires_at_ms: 900_000,
+    })
+}
+
+priv fn sample_public_html() -> str {
+    """
+    <html>
+      <head><meta name="generator" content="TYPO3 CMS"><title>ENT - Demo University</title></head>
+      <body>
+        <div class="ent-wrapper--nologin">
+          <a href="/?tx_ul2fecas_pi1%5Bcmd%5D=CASLOG" class="ulk-c-button-connexion">Connexion</a>
+          <ul class="applist applist--anonyme">
+            <li class="app applist--anonyme__item">
+              <a href="https://account.example.test"><img src="/icons/account.svg" alt=""><h3 class="applist--anonyme__item__link__title">Activate account</h3></a>
+              <div class="applist--anonyme__item__modal__body">Self-service account setup.</div>
+            </li>
+          </ul>
+        </div>
+      </body>
+    </html>
+    """
+}
+
+priv fn sample_dashboard_html() -> str {
+    """
+    <html>
+      <body>
+        <button id="dropdownConnexion"><strong>Camille Exemple</strong></button>
+        <a href="/?logintype=logout&amp;tx_ul2fecas_pi1%5Bcmd%5D=CASOFF">Logout</a>
+        <div class="dashboard" data-reorder-token="csrf-reorder-42" data-reorder-url="/?tx_udashboard_content%5Baction%5D=reorder&amp;tx_udashboard_content%5Bcontroller%5D=Dashcontent">
+          <div id="dashcontent-10" data-id="10" class="box dashboard__box" data-label="Favorite Apps">
+            <li id="appbox-48" class="appfavorite__list__item appbox appfavorite__list__item--cat24" data-id="48">
+              <a href="https://mail.example.test"><img src="/img/mail.svg"><span class="appfavorite__list__item__link__title">Webmail</span></a>
+              <button id="app-48" data-appid="48" class="favorite removefav"></button>
+            </li>
+          </div>
+          <div id="dashcontent-11" data-id="11" class="box dashboard__box" data-label="Campus News">
+            <li class="ent-listnews--dashboard__list__item">
+              <a href="/etu/actu/exams" title="Exam Schedule">
+                <div class="ent-listnews--dashboard__list__item__link__categorypicto">F</div>
+                <span class="u-order-1">Exam Schedule</span>
+                <span class="u-order-0">Formation</span>
+              </a>
+            </li>
+          </div>
+          <div id="dashcontent-12" data-id="12" class="box dashboard__box" data-label="Moodle Courses">
+            <li class="umoodle__list__item" data-url="https://moodle.example.test/course/view.php?id=8744" data-fullname="SYSTEMS &amp; NETWORKS">
+              <a href="https://moodle.example.test/course/view.php?id=8744">SYSTEMS &amp; NETWORKS</a>
+            </li>
+          </div>
+          <div id="dashcontent-13" data-id="13" class="box dashboard__box" data-label="Todo List">
+            <div class="todo-list-tasks">
+              <div class="todo-list-task" data-task="71" data-color="blue" data-reminder="1766000000">
+                <input type="checkbox" name="done">
+                <label class="task-name">Prepare lab report</label>
+              </div>
+              <div class="todo-list-task done" data-task="72" data-color="green" data-reminder="">
+                <input type="checkbox" name="done" checked>
+                <label class="task-name">Submit enrollment</label>
+              </div>
+            </div>
+            <div class="d_none todo-list-task-tpl">
+              <div class="todo-list-task" data-task="" data-color="" data-reminder="">
+                <label class="task-name"></label>
+              </div>
+            </div>
+          </div>
+          <div id="dashcontent-14" data-id="14" class="box dashboard__box" data-label="Bookmarks">
+            <li class="ent-seum__list__item" data-suid="301" data-pageid="88">
+              <a href="/etu/scolarite">Academic Office</a>
+            </li>
+          </div>
+        </div>
+      </body>
+    </html>
+    """
+}
+
+test "provider detection recognizes TYPO3 portals, parses CLI flags, and reports capabilities" {
+    assert ProviderKind.from_str("auto")? == .Auto
+    assert ProviderKind.from_str("typo3")? == .Typo3Portal
+    assert ProviderKind.Typo3Portal.code() == "typo3"
+    assert detect_provider_from_html(sample_public_html()) == .Some(.Typo3Portal)
+    assert detect_provider_from_html(sample_dashboard_html()) == .Some(.Typo3Portal)
+    assert detect_provider_from_html("<html><body>Unknown Portal</body></html>") is .None
+
+    let caps = capabilities_for(.Typo3Portal)
+    assert caps.dashboard && caps.apps && caps.tasks_crud && caps.bookmarks_crud && caps.spaces_crud
+}
+
+test "auto provider discovery detects TYPO3, caches provider, and rejects unknown portals" {
+    let auto_cfg = Config { base_url: "https://ent.example.test", provider: .Auto, cache_ttl_ms: 60_000 }
+    let unknown_cfg = Config { base_url: "https://unknown.example.test", provider: .Auto }
+    let table = hemo.core.MockHttpTable.new()
+        .with_ok("https://ent.example.test/", sample_public_html())
+        .with_ok("https://unknown.example.test/", "<html><body>Custom Portal</body></html>")
+
+    provide {
+        hemo.core.Http.Mock(move table),
+        hemo.core.Clock.Fixed(1_000),
+        hemo.core.Cache.Memory(),
+        hemo.core.Retry.Immediate(hemo.core.RetryPolicy {}),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.En),
+    } {
+        let info = discover_portal_info(auto_cfg)?
+        assert info.provider == .Typo3Portal
+        assert info.capabilities.tasks_crud
+        assert info.public_apps.len() == 1
+
+        // Second resolution hits the provider cache with zero additional HTTP calls.
+        let resolved = resolve_provider(auto_cfg)?
+        assert resolved == .Typo3Portal
+        assert hemo.core.HttpControl.request_count() == 1
+
+        let unsupported = try {
+            let _ = discover_portal_info(unknown_cfg)?
+            false
+        } catch {
+            hemo.core.Error { kind: .Unsupported, .. } => true
+            hemo.core.Error { .. } => false
+        }
+        assert unsupported
+    }
+}
+
+test "typo3 request builders encode plugin endpoints and form bodies cleanly" {
+    let cfg = Config { base_url: "https://ent.example.edu/" }
+    assert hemo.ent.typo3.login_url(cfg) == "https://ent.example.edu/?tx_ul2fecas_pi1%5Bcmd%5D=CASLOG"
+    assert hemo.ent.typo3.favorite_add_url(cfg, "48").contains("tx_umyapps_allapp%5Baction%5D=add")
+    assert hemo.ent.typo3.favorite_reorder_url(cfg, ["48", "106"]).contains("applist%5D=48%2C106")
+    assert hemo.ent.typo3.moodle_cache_refresh_url(cfg).contains("removeCache")
+    assert hemo.ent.typo3.todo_action_url(cfg, "task").contains("tx_todolist_todolist%5Baction%5D=task")
+    assert hemo.ent.typo3.todo_done_body("71", true) == "task=71&done=1"
+    assert hemo.ent.typo3.todo_sort_body(["72", "71"]) == "sort%5B0%5D=72&sort%5B1%5D=71"
+    assert hemo.ent.typo3.bookmark_create_url(cfg, "88", "0", "My Page").contains("My%20Page")
+    assert hemo.ent.typo3.space_subscribe_url(cfg, "2706").contains("uid%5D=2706")
+
+    let cols: Vec<Vec<str>> = [["10", "11"], ["12"]]
+    let reorder = hemo.ent.typo3.dashboard_reorder_body(cols, "12")
+    assert reorder == "tx_udashboard_content%5Bcolumns%5D%5B0%5D=10%2C11&tx_udashboard_content%5Bcolumns%5D%5B1%5D=12&tx_udashboard_content%5Bmoved%5D=12"
+}
+
+test "typo3 parsers normalize public landing, dashboard, apps, spaces, and preferences" {
+    let nologin_err = try {
+        let _ = hemo.ent.typo3.parse_dashboard("https://ent.example.test", sample_public_html())?
+        false
+    } catch {
+        hemo.core.Error { kind: .AuthRequired, .. } => true
+        hemo.core.Error { .. } => false
+    }
+    assert nologin_err
+
+    let dash = hemo.ent.typo3.parse_dashboard("https://ent.example.test", sample_dashboard_html())?
+    assert dash.provider == .Typo3Portal
+    assert dash.profile.authenticated
+    assert dash.profile.display_name == "Camille Exemple"
+    assert dash.widgets.len() == 5
+    assert dash.favorite_apps.len() == 1
+    assert dash.moodle_courses[0].course_id == .Some(8744)
+    assert dash.tasks.len() == 2
+    assert !dash.tasks[0].done && dash.tasks[1].done
+    assert dash.bookmarks.len() == 1
+    assert dash.reorder_token == "csrf-reorder-42"
+
+    let prefs_html = """
+    <form><input type="hidden" name="__RequestToken" value="jwt-csrf-77"></form>
+    <li id="dbitem-14426" data-uid="14426">
+      <span class="dbprefs__item__order">1</span>
+      <span class="dbprefs__item__name">Favorite Apps</span>
+      <select><option value="1">Col 1</option><option value="2" selected>Col 2</option></select>
+    </li>
+    """
+    let prefs = hemo.ent.typo3.parse_preferences_page(prefs_html)?
+    assert prefs.csrf_token == "jwt-csrf-77"
+    assert prefs.widgets.len() == 1 && prefs.widgets[0].column == 2
+}
+
+test "unified client drives Todo JSON CRUD, CSRF space subscription, caching, and 503 retry" {
+    let cfg = sample_config()
+    let dash_replies: Vec<hemo.core.MockReply> = [
+        .Respond(hemo.core.HttpResponse.with_status(503, "busy")),
+        .Respond(hemo.core.HttpResponse.ok(sample_dashboard_html())),
+    ]
+    let todo_reply = r#"{"isValid":true,"action":"add","model":{"task":99,"name":"Ship Hemo ENT","color":"blue","reminder_date":1767000000}}"#
+    let table = hemo.core.MockHttpTable.new()
+        .with_sequence(hemo.ent.typo3.home_url(cfg), move dash_replies)
+        .with_ok(hemo.ent.typo3.todo_action_url(cfg, "task"), todo_reply)
+        .with_ok(hemo.ent.typo3.space_subscribe_url(cfg, "2706"), "ok")
+    let auth = sample_auth()
+
+    provide {
+        hemo.core.Http.Mock(move table),
+        hemo.core.Auth.Memory(move auth),
+        hemo.core.Clock.Fixed(1_000),
+        hemo.core.Cache.Memory(),
+        hemo.core.Retry.Immediate(hemo.core.RetryPolicy {}),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.En),
+    } {
+        let first = get_dashboard(cfg)?
+        assert first.widgets.len() == 5
+        assert hemo.core.RetryControl.stats().waits == 1
+
+        let second = get_dashboard(cfg)?
+        assert second.profile.display_name == "Camille Exemple"
+        assert hemo.core.CacheControl.stats().hits == 1
+
+        let created = save_task(cfg, TodoTaskInput { name: "Ship Hemo ENT", color: "blue" })?
+        assert created.valid && created.action == "add"
+        assert created.task is .Some(t) && t.id == "99"
+
+        subscribe_space(cfg, "2706", "tok-spaces-99")?
+        let reqs = hemo.core.HttpControl.requests()
+        let last_req = reqs[reqs.len() - 1]
+        assert last_req.method == .Post
+        assert last_req.headers.contains(hemo.core.Header { name: "X-TYPO3-RequestToken", value: "tok-spaces-99" })
+    }
+}

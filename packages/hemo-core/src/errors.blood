@@ -15,6 +15,7 @@ pub enum ErrorKind {
     Parse
     Fixture
     InvalidInput
+    Unsupported
 }
 
 /// Recoverable domain or transport error propagated through Blood's `fails` row.
@@ -69,6 +70,11 @@ pub fn Error.fixture(detail: str) -> Error {
 /// Constructs an input validation error using a specific `MessageKey`.
 pub fn Error.invalid_input(key: MessageKey, detail: str) -> Error {
     Error { kind: .InvalidInput, message_key: key, detail: detail.clone() }
+}
+
+/// Constructs an error when a feature or endpoint is unsupported by a provider.
+pub fn Error.unsupported(detail: str) -> Error {
+    Error { kind: .Unsupported, message_key: .ErrorUnsupported, detail: detail.clone() }
 }
 
 /// Returns true for transient failures safe to retry under a `RetryPolicy`.

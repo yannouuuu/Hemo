@@ -1,5 +1,5 @@
 /// Offline mock runner wiring `hemo-core` effect handlers to synthetic fixtures
-/// and formatting normalized ScoDoc / Moodle responses as JSON.
+/// and formatting normalized ScoDoc / Moodle / ENT responses as JSON.
 namespace hemo.cli
 
 @derive(std.Json)
@@ -12,6 +12,7 @@ priv struct DemoBundle {
     moodle_contents: Vec<hemo.moodle.CourseSection>
     moodle_assignments: Vec<hemo.moodle.Assignment>
     moodle_announcements: Vec<hemo.moodle.Announcement>
+    ent_dashboard: hemo.ent.Dashboard
 }
 
 @derive(std.Json)
@@ -28,6 +29,10 @@ priv fn moodle_config() -> hemo.moodle.Config {
     hemo.moodle.Config { base_url: "https://moodle.mock.local", cache_ttl_ms: 300_000 }
 }
 
+priv fn ent_config(provider: hemo.ent.ProviderKind) -> hemo.ent.Config {
+    hemo.ent.Config { base_url: "https://ent.mock.local", provider, cache_ttl_ms: 300_000 }
+}
+
 priv fn build_mock_auth() -> hemo.core.AuthTable {
     hemo.core.AuthTable.new()
         .with_session(hemo.core.AuthSession {
@@ -42,17 +47,26 @@ priv fn build_mock_auth() -> hemo.core.AuthTable {
             token: "synthetic-moodle-demo-token",
             expires_at_ms: 9_999_999_999_000,
         })
+        .with_session(hemo.core.AuthSession {
+            service_id: "ent",
+            kind: .CookieJar,
+            token: "PHPSESSID=synthetic-ent-demo",
+            expires_at_ms: 9_999_999_999_000,
+        })
 }
 
 priv fn build_mock_http(
     fixtures_dir: str,
     semester_id: str,
     course_id: u64,
+    command: Command,
 ) -> hemo.core.MockHttpTable needs { std.sys.Fs } fails { hemo.core.Error } {
     let scodoc = scodoc_config()
     let moodle = moodle_config()
+    let ent = ent_config(.Auto)
     let scodoc_dir = std.path.join(fixtures_dir, "scodoc")
     let moodle_dir = std.path.join(fixtures_dir, "moodle")
+    let ent_dir = std.path.join(std.path.join(fixtures_dir, "ent"), "typo3")
     let site_info_raw = hemo.core.load_fixture(std.path.join(moodle_dir, "site_info.json"))?
     let user = hemo.moodle.parse_site_info(site_info_raw)?
     let sem_id = if semester_id.is_empty() { "142" } else { semester_id }
@@ -63,8 +77,12 @@ priv fn build_mock_http(
     let moodle_table = hemo.core.load_mock_routes(
         moodle_fixture_routes(moodle, moodle_dir, user.id, course_id),
     )?
+    let ent_table = hemo.core.load_mock_routes(
+        ent_fixture_routes(ent, ent_dir, command is .EntProbe),
+    )?
     scodoc_table
         .merge(move moodle_table)
+        .merge(move ent_table)
         .with_ok(hemo.moodle.site_info_url(moodle), site_info_raw)
 }
 
@@ -89,6 +107,40 @@ priv fn scodoc_fixture_routes(
         hemo.core.FixtureRoute {
             url: hemo.scodoc.semester_histograms_url(scodoc, semester_id),
             path: std.path.join(dir, "histograms.json"),
+        },
+    ]
+}
+
+priv fn ent_fixture_routes(
+    ent: hemo.ent.Config,
+    dir: str,
+    probe_mode: bool,
+) -> Vec<hemo.core.FixtureRoute> {
+    let home_file = if probe_mode { "public.html" } else { "dashboard.html" }
+    [
+        hemo.core.FixtureRoute {
+            url: hemo.ent.typo3.home_url(ent),
+            path: std.path.join(dir, home_file),
+        },
+        hemo.core.FixtureRoute {
+            url: hemo.ent.typo3.apps_url(ent),
+            path: std.path.join(dir, "apps.html"),
+        },
+        hemo.core.FixtureRoute {
+            url: hemo.ent.typo3.news_url(ent),
+            path: std.path.join(dir, "news.html"),
+        },
+        hemo.core.FixtureRoute {
+            url: hemo.ent.typo3.moodle_courses_url(ent),
+            path: std.path.join(dir, "courses.html"),
+        },
+        hemo.core.FixtureRoute {
+            url: hemo.ent.typo3.spaces_url(ent),
+            path: std.path.join(dir, "spaces.html"),
+        },
+        hemo.core.FixtureRoute {
+            url: hemo.ent.typo3.preferences_url(ent),
+            path: std.path.join(dir, "preferences.html"),
         },
     ]
 }
@@ -138,7 +190,15 @@ priv fn execute(options: CliOptions) -> str needs { std.sys.Fs } fails { hemo.co
     if options.command is .Help {
         return provide { hemo.core.I18n.Catalog(options.locale) } { render_help() }
     }
-    let table = build_mock_http(options.fixtures_dir, options.semester_id, options.course_id)?
+    if options.command is .Universities {
+        return render_universities_json(options)
+    }
+    let table = build_mock_http(
+        options.fixtures_dir,
+        options.semester_id,
+        options.course_id,
+        options.command,
+    )?
     let auth = build_mock_auth()
 
     provide {
@@ -150,13 +210,19 @@ priv fn execute(options: CliOptions) -> str needs { std.sys.Fs } fails { hemo.co
         hemo.core.Logger.Memory(),
         hemo.core.I18n.Catalog(options.locale),
     } {
-        dispatch_mock_command(scodoc_config(), moodle_config(), options)?
+        dispatch_mock_command(
+            scodoc_config(),
+            moodle_config(),
+            ent_config(options.ent_provider),
+            options,
+        )?
     }
 }
 
 priv fn dispatch_mock_command(
     scodoc: hemo.scodoc.Config,
     moodle: hemo.moodle.Config,
+    ent: hemo.ent.Config,
     options: CliOptions,
 ) -> str needs {
     hemo.core.Http,
@@ -173,10 +239,13 @@ priv fn dispatch_mock_command(
         return render_help()
     }
     if options.command is .Demo {
-        return run_demo_bundle(scodoc, moodle, options)?
+        return run_demo_bundle(scodoc, moodle, ent, options)?
     }
     if is_scodoc_command(options.command) {
         return dispatch_scodoc_command(scodoc, options, .CliDemoComplete)?
+    }
+    if is_ent_command(options.command) {
+        return dispatch_ent_command(ent, options, .CliDemoComplete)?
     }
     dispatch_moodle_command(moodle, options, .CliDemoComplete)?
 }
@@ -184,6 +253,7 @@ priv fn dispatch_mock_command(
 priv fn run_demo_bundle(
     scodoc: hemo.scodoc.Config,
     moodle: hemo.moodle.Config,
+    ent: hemo.ent.Config,
     options: CliOptions,
 ) -> str needs {
     hemo.core.Http,
@@ -213,8 +283,67 @@ priv fn run_demo_bundle(
         moodle_contents: hemo.moodle.get_course_contents(moodle, options.course_id)?,
         moodle_assignments: hemo.moodle.get_assignments(moodle, filter)?,
         moodle_announcements: hemo.moodle.get_announcements(moodle)?,
+        ent_dashboard: hemo.ent.get_dashboard(ent)?,
     }
     format_envelope("all", "demo", bundle, options.include_logs, options.compact)
+}
+
+/// Shared ENT subcommand dispatcher reused identically by both offline mock
+/// and live Blood HTTPS runners.
+priv fn dispatch_ent_command(
+    ent: hemo.ent.Config,
+    options: CliOptions,
+    status_key: hemo.core.MessageKey,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    match options.command {
+        .EntProbe => {
+            let data = hemo.ent.discover_portal_info(ent)?
+            format_envelope_with("ent", "probe", status_key, data, options.include_logs, options.compact)
+        }
+        .EntDashboard => {
+            let data = hemo.ent.get_dashboard(ent)?
+            format_envelope_with("ent", "dashboard", status_key, data, options.include_logs, options.compact)
+        }
+        .EntApps => {
+            let data = hemo.ent.get_apps(ent)?
+            format_envelope_with("ent", "apps", status_key, data, options.include_logs, options.compact)
+        }
+        .EntNews => {
+            let data = hemo.ent.get_news(ent)?
+            format_envelope_with("ent", "news", status_key, data, options.include_logs, options.compact)
+        }
+        .EntCourses => {
+            let data = hemo.ent.get_moodle_courses(ent)?
+            format_envelope_with("ent", "courses", status_key, data, options.include_logs, options.compact)
+        }
+        .EntTasks => {
+            let data = hemo.ent.list_tasks(ent)?
+            format_envelope_with("ent", "tasks", status_key, data, options.include_logs, options.compact)
+        }
+        .EntBookmarks => {
+            let data = hemo.ent.list_bookmarks(ent)?
+            format_envelope_with("ent", "bookmarks", status_key, data, options.include_logs, options.compact)
+        }
+        .EntSpaces => {
+            let data = hemo.ent.list_spaces(ent)?
+            format_envelope_with("ent", "spaces", status_key, data, options.include_logs, options.compact)
+        }
+        .EntPreferences => {
+            let data = hemo.ent.get_preferences(ent)?
+            format_envelope_with("ent", "preferences", status_key, data, options.include_logs, options.compact)
+        }
+        _ => fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "ent")
+    }
 }
 
 /// Shared ScoDoc subcommand dispatcher reused identically by both offline mock
@@ -345,6 +474,18 @@ priv fn dispatch_moodle_command(
             format_envelope_with("moodle", "announcements", status_key, data, options.include_logs, options.compact)
         }
         _ => fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "moodle")
+    }
+}
+
+priv fn render_universities_json(options: CliOptions) -> str {
+    let list = hemo.directory.search(options.university)
+    provide {
+        hemo.core.Clock.Fixed(0),
+        hemo.core.Cache.Memory(),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(options.locale),
+    } {
+        format_envelope("directory", "universities", list, options.include_logs, options.compact)
     }
 }
 

@@ -6,6 +6,8 @@ Package {
         Dep { name: "hemo-core", source: .Path { path: "../hemo-core" }, caps: [] }
         Dep { name: "hemo-scodoc", source: .Path { path: "../hemo-scodoc" }, caps: [] }
         Dep { name: "hemo-moodle", source: .Path { path: "../hemo-moodle" }, caps: [] }
+        Dep { name: "hemo-ent", source: .Path { path: "../hemo-ent" }, caps: [] }
+        Dep { name: "hemo-directory", source: .Path { path: "../hemo-directory" }, caps: [] }
         Dep { name: "hemo-live", source: .Path { path: "../hemo-live" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]

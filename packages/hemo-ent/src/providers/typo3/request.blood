@@ -1,0 +1,184 @@
+/// TYPO3 ENT provider URL and form-body builders (`ul2fecas`, `umyapps`,
+/// `news`, `umoodle`, `todolist`, `seum`, and `udashboard`).
+namespace hemo.ent.typo3
+
+priv const DEFAULT_LOGIN_PATH: str = "/?tx_ul2fecas_pi1%5Bcmd%5D=CASLOG"
+priv const DEFAULT_LOGOUT_PATH: str = "/?logintype=logout&tx_ul2fecas_pi1%5Bcmd%5D=CASOFF"
+priv const DEFAULT_APPS_PATH: str = "/mes-applications"
+priv const DEFAULT_NEWS_PATH: str = "/etu/actualites"
+priv const DEFAULT_COURSES_PATH: str = "/mes-cours-moodle"
+priv const DEFAULT_SPACES_PATH: str = "/espaces-thematiques"
+priv const DEFAULT_PREFS_PATH: str = "/preferences"
+
+pub fn home_url(config: hemo.ent.Config) -> str {
+    "${hemo.ent.strip_trailing_slash(config.base_url)}/"
+}
+
+pub fn login_url(config: hemo.ent.Config) -> str {
+    resolve_path(config.base_url, config.paths.login, DEFAULT_LOGIN_PATH)
+}
+
+pub fn logout_url(config: hemo.ent.Config) -> str {
+    resolve_path(config.base_url, config.paths.logout, DEFAULT_LOGOUT_PATH)
+}
+
+pub fn apps_url(config: hemo.ent.Config) -> str {
+    resolve_path(config.base_url, config.paths.apps, DEFAULT_APPS_PATH)
+}
+
+pub fn news_url(config: hemo.ent.Config) -> str {
+    resolve_path(config.base_url, config.paths.news, DEFAULT_NEWS_PATH)
+}
+
+pub fn moodle_courses_url(config: hemo.ent.Config) -> str {
+    resolve_path(config.base_url, config.paths.courses, DEFAULT_COURSES_PATH)
+}
+
+pub fn spaces_url(config: hemo.ent.Config) -> str {
+    resolve_path(config.base_url, config.paths.spaces, DEFAULT_SPACES_PATH)
+}
+
+pub fn preferences_url(config: hemo.ent.Config) -> str {
+    resolve_path(config.base_url, config.paths.preferences, DEFAULT_PREFS_PATH)
+}
+
+pub fn favorite_add_url(config: hemo.ent.Config, app_id: str) -> str {
+    let base = hemo.ent.strip_trailing_slash(config.base_url)
+    let id = hemo.ent.percent_encode(app_id)
+    "${base}/?tx_umyapps_allapp%5Baction%5D=add&tx_umyapps_allapp%5Bapp%5D=${id}&tx_umyapps_allapp%5Bcontroller%5D=App"
+}
+
+pub fn favorite_remove_url(config: hemo.ent.Config, app_id: str) -> str {
+    let base = hemo.ent.strip_trailing_slash(config.base_url)
+    let id = hemo.ent.percent_encode(app_id)
+    "${base}/?tx_umyapps_allapp%5Baction%5D=remove&tx_umyapps_allapp%5Bapp%5D=${id}&tx_umyapps_allapp%5Bcontroller%5D=App"
+}
+
+pub fn favorite_reorder_url(config: hemo.ent.Config, app_ids: [str]) -> str {
+    let base = hemo.ent.strip_trailing_slash(config.base_url)
+    let csv = hemo.ent.join_encoded_csv(app_ids)
+    "${base}/?no_cache=1&tx_umyapps_favorite%5Baction%5D=move&tx_umyapps_favorite%5Bapplist%5D=${csv}&tx_umyapps_favorite%5Bcontroller%5D=Favorite"
+}
+
+pub fn moodle_cache_refresh_url(config: hemo.ent.Config) -> str {
+    let base = hemo.ent.strip_trailing_slash(config.base_url)
+    "${base}/?tx_umoodle_umycourses%5Baction%5D=removeCache&tx_umoodle_umycourses%5Bcontroller%5D=Courses"
+}
+
+pub fn todo_action_url(config: hemo.ent.Config, action: str) -> str {
+    let base = hemo.ent.strip_trailing_slash(config.base_url)
+    let act = hemo.ent.percent_encode(action)
+    "${base}/?tx_todolist_todolist%5Baction%5D=${act}&tx_todolist_todolist%5Bcontroller%5D=Task&no_cache=1"
+}
+
+pub fn todo_save_body(input: hemo.ent.TodoTaskInput) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("name=")
+    out.push_str(hemo.ent.percent_encode(input.name))
+    out.push_str("&color=")
+    out.push_str(hemo.ent.percent_encode(input.color))
+    if !input.reminder_iso.is_empty() {
+        out.push_str("&reminder=")
+        out.push_str(hemo.ent.percent_encode(input.reminder_iso))
+    }
+    if !input.task_id.is_empty() {
+        out.push_str("&task=")
+        out.push_str(hemo.ent.percent_encode(input.task_id))
+    }
+    out.to_str() ?? ""
+}
+
+pub fn todo_done_body(task_id: str, done: bool) -> str {
+    let flag = if done { "1" } else { "0" }
+    "task=${hemo.ent.percent_encode(task_id)}&done=${flag}"
+}
+
+pub fn todo_delete_body(task_id: str) -> str {
+    "task=${hemo.ent.percent_encode(task_id)}"
+}
+
+pub fn todo_sort_body(task_ids: [str]) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..task_ids.len() {
+        if i > 0 { out.push_byte('&') }
+        out.push_str("sort%5B")
+        out.push_u64(i)
+        out.push_str("%5D=")
+        out.push_str(hemo.ent.percent_encode(task_ids[i]))
+    }
+    out.to_str() ?? ""
+}
+
+pub fn bookmark_create_url(
+    config: hemo.ent.Config,
+    page_id: str,
+    sys_id: str,
+    title: str,
+) -> str {
+    let base = hemo.ent.strip_trailing_slash(config.base_url)
+    let pid = hemo.ent.percent_encode(page_id)
+    let sid = hemo.ent.percent_encode(sys_id)
+    let t = hemo.ent.percent_encode(title)
+    "${base}/?tx_seum_mysignet%5Baction%5D=create&tx_seum_mysignet%5Bcontroller%5D=Signet&tx_seum_mysignet%5Bpageid%5D=${pid}&tx_seum_mysignet%5Bsys%5D=${sid}&tx_seum_mysignet%5Btitle%5D=${t}"
+}
+
+pub fn bookmark_delete_url(config: hemo.ent.Config, page_id: str) -> str {
+    let base = hemo.ent.strip_trailing_slash(config.base_url)
+    let pid = hemo.ent.percent_encode(page_id)
+    "${base}/?tx_seum_mysignet%5Baction%5D=delete&tx_seum_mysignet%5Bcontroller%5D=Signet&tx_seum_mysignet%5Bpageid%5D=${pid}"
+}
+
+pub fn bookmark_delete_home_url(config: hemo.ent.Config, signet_id: str) -> str {
+    let base = hemo.ent.strip_trailing_slash(config.base_url)
+    let sid = hemo.ent.percent_encode(signet_id)
+    "${base}/?tx_seum_mysignet%5Baction%5D=deleteFromHome&tx_seum_mysignet%5Bcontroller%5D=Signet&tx_seum_mysignet%5Bsignet%5D=${sid}"
+}
+
+pub fn space_subscribe_url(config: hemo.ent.Config, space_id: str) -> str {
+    let base = hemo.ent.strip_trailing_slash(config.base_url)
+    let sid = hemo.ent.percent_encode(space_id)
+    "${base}/?tx_udashboard_page%5Baction%5D=add&tx_udashboard_page%5Bpage%5D%5Buid%5D=${sid}&tx_udashboard_content%5Bcontroller%5D=Page"
+}
+
+pub fn space_unsubscribe_url(config: hemo.ent.Config, space_id: str) -> str {
+    let base = hemo.ent.strip_trailing_slash(config.base_url)
+    let sid = hemo.ent.percent_encode(space_id)
+    "${base}/?tx_udashboard_page%5Baction%5D=removepage&tx_udashboard_page%5Bpage%5D=${sid}&tx_udashboard_content%5Bcontroller%5D=Dashcontent"
+}
+
+pub fn widget_add_url(config: hemo.ent.Config, widget_id: str) -> str {
+    let base = hemo.ent.strip_trailing_slash(config.base_url)
+    let wid = hemo.ent.percent_encode(widget_id)
+    "${base}/?tx_udashboard_content%5Baction%5D=add&tx_udashboard_content%5Bcontent%5D=${wid}&tx_udashboard_content%5Bcontroller%5D=Dashcontent"
+}
+
+pub fn widget_remove_url(config: hemo.ent.Config, widget_id: str) -> str {
+    let base = hemo.ent.strip_trailing_slash(config.base_url)
+    let wid = hemo.ent.percent_encode(widget_id)
+    "${base}/?tx_udashboard_content%5Baction%5D=remove&tx_udashboard_content%5Bcontent%5D=${wid}&tx_udashboard_content%5Bcontroller%5D=Dashcontent"
+}
+
+pub fn dashboard_reorder_url(config: hemo.ent.Config) -> str {
+    let base = hemo.ent.strip_trailing_slash(config.base_url)
+    "${base}/?tx_udashboard_content%5Baction%5D=reorder&tx_udashboard_content%5Bcontroller%5D=Dashcontent"
+}
+
+pub fn dashboard_reorder_body(columns: Vec<Vec<str>>, moved_id: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for col_idx in 0..columns.len() {
+        if col_idx > 0 { out.push_byte('&') }
+        out.push_str("tx_udashboard_content%5Bcolumns%5D%5B")
+        out.push_u64(col_idx)
+        out.push_str("%5D=")
+        out.push_str(hemo.ent.join_encoded_csv(columns[col_idx]))
+    }
+    if !columns.is_empty() { out.push_byte('&') }
+    out.push_str("tx_udashboard_content%5Bmoved%5D=")
+    out.push_str(hemo.ent.percent_encode(moved_id))
+    out.to_str() ?? ""
+}
+
+priv fn resolve_path(base_url: str, override_path: str, default_path: str) -> str {
+    let chosen = if !override_path.is_empty() { override_path } else { default_path }
+    hemo.ent.resolve_portal_url(base_url, chosen)
+}

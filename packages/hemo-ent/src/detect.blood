@@ -1,0 +1,86 @@
+/// Automatic ENT portal engine detection and capability reporting.
+/// Add new ENT engines here alongside a sibling adapter under `src/providers/`.
+namespace hemo.ent
+
+/// Detects the ENT portal engine from landing or dashboard HTML signatures.
+/// Returns `.None` when the HTML does not match any registered ENT provider.
+pub fn detect_provider_from_html(html: str) -> Option<ProviderKind> {
+    if is_typo3_ent_signature(html) {
+        return .Some(.Typo3Portal)
+    }
+    .None
+}
+
+/// Returns the capability matrix for a concrete ENT portal engine.
+pub fn capabilities_for(provider: ProviderKind) -> ProviderCapabilities {
+    match provider {
+        .Typo3Portal => ProviderCapabilities {
+            dashboard: true,
+            apps: true,
+            favorites_write: true,
+            news: true,
+            moodle_links: true,
+            tasks_crud: true,
+            bookmarks_crud: true,
+            spaces_crud: true,
+            layout_write: true,
+        }
+        .Auto => ProviderCapabilities {
+            dashboard: false,
+            apps: false,
+            favorites_write: false,
+            news: false,
+            moodle_links: false,
+            tasks_crud: false,
+            bookmarks_crud: false,
+            spaces_crud: false,
+            layout_write: false,
+        }
+    }
+}
+
+/// Resolves the concrete `ProviderKind` for `config`.
+/// When `config.provider` is explicit, returns it immediately without network
+/// traffic. When `.Auto`, probes `GET <base_url>/` once and caches the result.
+pub fn resolve_provider(
+    config: Config,
+) -> ProviderKind needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    if !(config.provider is .Auto) {
+        return config.provider
+    }
+    let cache_key = "ent:provider:${config.base_url}"
+    let now = hemo.core.Clock.now_ms()
+    if hemo.core.Cache.get(cache_key) is .Some(entry) && !entry.is_expired(now) {
+        let parsed = try ProviderKind.from_str(entry.value)
+        if parsed is .Ok(cached) && !(cached is .Auto) {
+            return cached
+        }
+    }
+    let home = "${strip_trailing_slash(config.base_url)}/"
+    hemo.core.log_info(.LogServiceFetch, home)
+    let resp = hemo.core.send_with_retry(hemo.core.HttpRequest.get(home))?
+    let .Some(detected) = detect_provider_from_html(resp.body) else {
+        fail hemo.core.Error.unsupported("unable to detect supported ENT engine at ${config.base_url}")
+    }
+    hemo.core.Cache.put(cache_key, detected.code(), config.cache_ttl_ms)
+    detected
+}
+
+priv fn is_typo3_ent_signature(html: str) -> bool {
+    html.contains("TYPO3")
+        || html.contains("tx_ul2fecas")
+        || html.contains("tx_umyapps")
+        || html.contains("tx_udashboard")
+        || html.contains("ent-wrapper--nologin")
+        || html.contains("dashboard__box")
+        || html.contains("applist__menu")
+        || html.contains("ulk-c-listThemes")
+        || html.contains("dbprefs__item__name")
+}

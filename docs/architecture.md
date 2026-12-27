@@ -7,26 +7,26 @@ Hemo is a **100% Blood** modular API toolkit built on Blood's algebraic effects 
 Each university service lives in an isolated package depending **only** on `hemo-core`, while live networking lives in its own optional transport package `hemo-live`:
 
 ```text
-                ┌──────────────────────────────┐
-                │          hemo-core           │  caps: []
-                │  Http, Auth, Cache, Retry,   │  Zero university-specific
-                │  Clock, Logger, I18n, CAS,   │  logic or external deps.
-                │  Error, Mocks, Fixtures      │
-                └──────┬───────┬───────┬───────┘
-          ┌────────────┘       │       └────────────┐
-          ▼                    ▼                    ▼
- ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────────────┐
- │   hemo-scodoc   │  │   hemo-moodle   │  │        hemo-live        │
- │  caps: []       │  │  caps: []       │  │  Blood `http` + TLS 1.3 │
- │  UE, SAÉ, notes │  │  REST + AJAX    │  │  CookieJar + Apereo CAS │
- └────────┬────────┘  └────────┬────────┘  └────────────┬────────────┘
-          └────────────────────┼────────────────────────┘
-                               ▼
-                ┌──────────────────────────────┐
-                │          hemo-cli            │
-                │  Live `--live` HTTPS/CAS OR  │
-                │  offline synthetic fixtures  │
-                └──────────────────────────────┘
+                     ┌──────────────────────────────────────┐
+                     │              hemo-core               │  caps: []
+                     │  Http, Auth, Cache, Retry, Clock,    │  Zero university-specific
+                     │  Logger, I18n, CAS, Error, Mocks     │  logic or external deps.
+                     └───┬──────────┬──────────┬──────────┬─┘
+          ┌──────────────┘          │          │          └───────────────┐
+          ▼                         ▼          ▼                          ▼
+ ┌─────────────────┐  ┌─────────────────┐  ┌──────────────────┐  ┌─────────────────────────┐
+ │   hemo-scodoc   │  │   hemo-moodle   │  │     hemo-ent     │  │        hemo-live        │
+ │  caps: []       │  │  caps: []       │  │  caps: []        │  │  Blood `http` + TLS 1.3 │
+ │  UE, SAÉ, notes │  │  REST + AJAX    │  │  Multi-provider  │  │  TLS 1.2 fallback,      │
+ │                 │  │                 │  │  (providers/*)   │  │  CookieJar + Apereo CAS │
+ └────────┬────────┘  └────────┬────────┘  └────────┬─────────┘  └────────────┬────────────┘
+          └────────────────────┴────────────────────┴─────────────────────────┘
+                                                    ▼
+                               ┌────────────────────────────────────────┐
+                               │                hemo-cli                │
+                               │  Live `--live` HTTPS/CAS OR offline    │
+                               │  synthetic fixtures (`fixtures/`)      │
+                               └────────────────────────────────────────┘
 ```
 
 ## 2. Effect-First Composition (`service` / `layer` / `provide`)
@@ -37,7 +37,7 @@ In Blood, algebraic effects are declared as `service` interfaces, requested by f
 
 | Effect (`service`) | Live Layer (`hemo-live`) | Offline Mock Layer (`hemo-core`) |
 |---|---|---|
-| `hemo.core.Http` | `hemo.live.Http.Live` (over Blood `http.Client.Live` + TLS 1.3 + `Cookies` + `Redirects` + `Decompress`) | `hemo.core.Http.Mock(move table)` + `HttpControl` |
+| `hemo.core.Http` | `hemo.live.Http.Live` / `Http.LiveAuto` (Blood `http.Client.Live` + TLS 1.3 + `Cookies` + tracked redirects + `Decompress`, with TLS 1.2 fallback) | `hemo.core.Http.Mock(move table)` + `HttpControl` |
 | `hemo.core.Auth` | `hemo.live.Auth.Static` / `Auth.Anonymous` (CAS session via `CookieJar`) | `hemo.core.Auth.Memory(move table)` + `AuthControl` |
 | `hemo.core.Cache` | `hemo.core.Cache.Memory()` | `hemo.core.Cache.Memory()` + `CacheControl` |
 | `hemo.core.Retry` | `hemo.live.Retry.Live(policy)` | `hemo.core.Retry.Immediate(policy)` + `RetryControl` |
@@ -51,6 +51,23 @@ French university Moodle deployments frequently enable Web Services (`enablewebs
 
 - **`TransportMode.Rest`:** `GET /webservice/rest/server.php?wsfunction=...&moodlewsrestformat=json` with `QueryBuilder` encoding indexed arrays and criteria.
 - **`TransportMode.Ajax`:** `POST /lib/ajax/service.php?sesskey=<sesskey>&info=<methodname>` with `[{"index":0,"methodname":"...","args":{...}}]` over a CAS-authenticated `MoodleSession` cookie managed by Blood's `http.Client.Cookies`.
+
+### Multi-Provider ENT Architecture (`hemo-ent`)
+
+Unlike Moodle and ScoDoc_Notes, French universities run heterogeneous ENT portal engines (TYPO3 portals, uPortal/Esup, OpenENT, custom portals). `hemo-ent` keeps consumers insulated from portal engine differences through four layers:
+
+1. **Unified provider-agnostic domain types (`src/types.blood`):** `ProviderKind` (`.Auto`, `.Typo3Portal`, ...), `ProviderCapabilities`, `EndpointPaths` (per-instance route overrides), `PortalInfo`, `Dashboard`, `AppCatalog`, `NewsItem`, `TodoTask`, `Bookmark`, `SpaceCatalog`, `DashboardPreferences`.
+2. **Automatic engine detection & caching (`src/detect.blood`):** `detect_provider_from_html` identifies the portal engine from landing/dashboard signatures, and `resolve_provider` caches `ent:provider:<base_url>` so `.Auto` requires at most one probe per session.
+3. **Isolated per-engine adapters (`src/providers/<engine>/`):** Each engine lives in its own sub-namespace (e.g., `namespace hemo.ent.typo3`), with synthetic fixtures organized under `fixtures/ent/<engine>/`.
+4. **Graceful unsupported operations (`hemo.core.ErrorKind.Unsupported`):** When an engine does not support a mutation or a portal is unrecognized, adapters return `hemo.core.Error.unsupported(...)` (localized via `MessageKey.ErrorUnsupported`) while `capabilities_for(provider)` lets apps inspect capabilities up front.
+
+### Optional University Directory (`hemo-directory`)
+
+To let apps resolve short university names (`"lille"`, `"univ-lille"`, etc.) without polluting `hemo-core` or any service client with institutional URLs, `packages/hemo-directory/` provides a pure (`caps: []`) extensible `Registry`:
+
+- Each university lives in its own small file under `packages/hemo-directory/src/entries/<slug>.blood` containing strictly public portal URLs (ENT preset + provider, Moodle URL, and optional multiple ScoDoc campus units).
+- `hemo.directory.resolve("lille")?` returns a `University` exposing `.ent_config()?`, `.moodle_config()?`, and `.scodoc_config(unit_id)?`.
+- Apps can extend or override entries dynamically with `Registry.builtin().register(...)`.
 
 ## 3. Separation of Pure Normalization and Effects
 
