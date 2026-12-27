@@ -1,140 +1,204 @@
 {
-  "formsemestre_id": "S3",
-  "semestre_titre": "BUT Informatique — Semestre 3",
-  "etudiant": {
-    "alias": "student-demo-01"
-  },
-  "note": {
-    "value": "14.79",
-    "rang": 8,
-    "total": 78
-  },
-  "ues": [
-    {
-      "code": "UE3.1",
-      "titre": "Réaliser un développement d'application",
-      "ects": 10.0,
-      "moyenne": "15.42",
-      "rang": {
-        "value": 6,
-        "total": 78
-      },
-      "ressources": [
-        {
-          "code": "R3.01",
-          "titre": "Développement Web",
-          "moyenne": "16.25",
-          "evaluations": [
-            {
-              "id": "ev-301-1",
-              "description": "TP Architecture HTTP",
-              "note": "16.50",
-              "note_max": 20.0,
-              "poids": 1.0,
-              "moyenne_promo": "13.10",
-              "date": "2025-10-14"
-            },
-            {
-              "id": "ev-301-2",
-              "description": "Contrôle continu REST",
-              "note": "16.00",
-              "note_max": 20.0,
-              "poids": 1.0,
-              "moyenne_promo": "12.45",
-              "date": "2025-11-18"
-            }
-          ]
-        },
-        {
-          "code": "R3.04",
-          "titre": "Qualité de développement",
-          "moyenne": "14.00",
-          "evaluations": [
-            {
-              "id": "ev-304-1",
-              "description": "Atelier tests & effets",
-              "note": "14.00",
-              "note_max": 20.0,
-              "poids": 1.0,
-              "moyenne_promo": "12.80",
-              "date": "2025-11-04"
-            },
-            {
-              "id": "ev-304-2",
-              "description": "Oral de revue de code",
-              "note": "~",
-              "note_max": 20.0,
-              "poids": 0.5,
-              "moyenne_promo": "~",
-              "date": "2025-12-12"
-            }
-          ]
-        }
+  "relevé": {
+    "type": "BUT",
+    "publie": true,
+    "date": "2025-12-10T09:00:00",
+    "etudiant": {
+      "civilite": "F",
+      "nom": "EXEMPLE",
+      "prenom": "Camille",
+      "code_nip": "20250042",
+      "code_ine": "0000000000A",
+      "date_naissance": "2005-04-12",
+      "dept_acronym": "INFO"
+    },
+    "formation": {
+      "titre": "BUT Informatique (Synthetic)"
+    },
+    "semestre": {
+      "numero": 3,
+      "inscription": "2025-09-01",
+      "situation": "Inscrit en Semestre 3",
+      "groupes": [
+        { "group_name": "TP-A" },
+        { "group_name": "TD-1" }
       ],
-      "saes": [
+      "notes": {
+        "value": "15.10",
+        "min": "8.20",
+        "moy": "12.90",
+        "max": "18.10"
+      },
+      "rang": {
+        "value": 5,
+        "total": 62
+      },
+      "ECTS": {
+        "acquis": 30,
+        "total": 30
+      },
+      "absences": {
+        "injustifie": 1.5,
+        "total": 3.5,
+        "metrique": "Heure(s)"
+      },
+      "decision_annee": {
+        "code": "ADM"
+      },
+      "decision_ue": [
+        { "acronyme": "UE3.1", "code": "ADM" },
+        { "acronyme": "UE3.2", "code": "ADM" }
+      ],
+      "badges": [
         {
-          "code": "SAE3.01",
-          "titre": "Développement d'une application modulaire",
-          "moyenne": "15.80",
-          "evaluations": [
-            {
-              "id": "ev-sae301-1",
-              "description": "Livrable final & soutenance",
-              "note": "15.80",
-              "note_max": 20.0,
-              "poids": 2.0,
-              "moyenne_promo": "13.60",
-              "date": "2025-12-19"
-            }
-          ]
+          "badge": {
+            "name": "Tutorat",
+            "description": "Synthetic peer tutoring badge"
+          }
         }
       ]
     },
-    {
-      "code": "UE3.2",
-      "titre": "Optimiser des applications",
-      "ects": 10.0,
-      "moyenne": "14.15",
-      "rang": {
-        "value": 12,
-        "total": 78
+    "ues": {
+      "UE3.1": {
+        "numero": 1,
+        "type": 0,
+        "titre": "Realiser un developpement d'application",
+        "moyenne": { "value": "15.60", "rang": 4, "total": 62 },
+        "bonus": "0.25",
+        "malus": "0",
+        "ECTS": { "acquis": 15, "total": 15 },
+        "ressources": {
+          "R3.01": { "coef": 4, "moyenne": "16.00" }
+        },
+        "saes": {
+          "SAE3.01": { "coef": 6, "moyenne": "15.20" }
+        }
       },
-      "ressources": [
-        {
-          "code": "R3.02",
-          "titre": "Développement efficace",
-          "moyenne": "14.00",
-          "evaluations": [
-            {
-              "id": "ev-302-1",
-              "description": "Structures arborescentes & complexité",
-              "note": "14.00",
-              "note_max": 20.0,
-              "poids": 1.5,
-              "moyenne_promo": "11.90",
-              "date": "2025-10-28"
-            }
-          ]
-        }
-      ],
-      "saes": [
-        {
-          "code": "SAE3.02",
-          "titre": "Optimisation d'un moteur de calcul",
-          "moyenne": "14.30",
-          "evaluations": [
-            {
-              "id": "ev-sae302-1",
-              "description": "Benchmarks et rapport de profilage",
-              "note": "14.30",
-              "note_max": 20.0,
-              "poids": 1.5,
-              "moyenne_promo": "12.50",
-              "date": "2025-12-15"
-            }
-          ]
-        }
-      ]
+      "UE3.2": {
+        "numero": 2,
+        "type": 0,
+        "titre": "Optimiser des applications",
+        "moyenne": { "value": "14.60", "rang": 9, "total": 62 },
+        "bonus": "0",
+        "malus": "0",
+        "ECTS": { "acquis": 15, "total": 15 },
+        "ressources": {
+          "R3.01": { "coef": 2, "moyenne": "16.00" },
+          "R3.02": { "coef": 4, "moyenne": "13.90" }
+        },
+        "saes": {}
+      }
+    },
+    "ues_capitalisees": {},
+    "ressources": {
+      "R3.01": {
+        "id": 901,
+        "titre": "Web Development",
+        "moyenne": {
+          "value": "16.00",
+          "min": "7.50",
+          "moy": "13.20",
+          "max": "19.00",
+          "rang": 3,
+          "total": 62
+        },
+        "evaluations": [
+          {
+            "id": 4001,
+            "description": "TP1 - Effect Handlers",
+            "coef": "1.0",
+            "date": "2025-10-12",
+            "note": { "value": "16.00", "min": "6.00", "moy": "13.10", "max": "19.50" },
+            "poids": { "UE3.1": 2.0, "UE3.2": 1.0 }
+          },
+          {
+            "id": 4002,
+            "description": "Oral Check-in",
+            "coef": "0.5",
+            "date": "2025-11-18",
+            "note": { "value": "~", "min": "~", "moy": "~", "max": "~" },
+            "poids": { "UE3.1": 1.0 }
+          }
+        ]
+      },
+      "R3.02": {
+        "id": 902,
+        "titre": "Efficient Algorithms",
+        "moyenne": {
+          "value": "13.90",
+          "min": "6.00",
+          "moy": "11.80",
+          "max": "18.00",
+          "rang": 11,
+          "total": 62
+        },
+        "evaluations": [
+          {
+            "id": 4003,
+            "description": "DS1 - Complexity",
+            "coef": "2.0",
+            "date": "2025-11-05",
+            "note": { "value": "13.90", "min": "5.50", "moy": "11.80", "max": "18.00" },
+            "poids": { "UE3.2": 4.0 }
+          }
+        ]
+      }
+    },
+    "saes": {
+      "SAE3.01": {
+        "id": 903,
+        "titre": "Modular Campus Toolkit",
+        "moyenne": { "value": "15.20", "min": "9.00", "moy": "13.60", "max": "17.50", "rang": 7, "total": 62 },
+        "evaluations": [
+          {
+            "id": 4004,
+            "description": "Final Deliverable",
+            "coef": "3.0",
+            "date": "2025-12-08",
+            "note": { "value": "15.20", "min": "9.00", "moy": "13.60", "max": "17.50" },
+            "poids": { "UE3.1": 6.0 }
+          }
+        ]
+      }
+    },
+    "appreciation": [
+      { "comment": "Steady progress across practicals and project deliverables." }
+    ]
+  },
+  "absences": {
+    "2025-10-01": [
+      {
+        "debut": 8.5,
+        "fin": 10.5,
+        "statut": "absent",
+        "justifie": true,
+        "matiereComplet": 901,
+        "enseignant": "alex.dupont@univ.example"
+      }
+    ],
+    "2025-10-14": [
+      {
+        "debut": 14.0,
+        "fin": 15.5,
+        "statut": "absent",
+        "justifie": false,
+        "matiereComplet": 902,
+        "enseignant": "sam.moreau@univ.example"
+      },
+      {
+        "debut": 16.0,
+        "fin": 16.25,
+        "statut": "retard",
+        "justifie": false,
+        "matiereComplet": 903,
+        "enseignant": "sam.moreau@univ.example"
+      }
+    ]
+  },
+  "totauxAbsences": {
+    "absent": {
+      "justifie": { "heure": 2.0, "demi": 1, "journee": 0.5, "compte": 1 },
+      "non_justifie": { "heure": 1.5, "demi": 1, "journee": 0.5, "compte": 1 }
     }
-  ]
+  }
 }
