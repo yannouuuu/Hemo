@@ -35,6 +35,7 @@ priv struct CliOptions {
     locale: hemo.core.Locale
     live: bool
     base_url: str
+    ent_provider: hemo.ent.ProviderKind
     fixtures_dir: str
     semester_id: str
     course_id: u64
@@ -47,6 +48,7 @@ priv struct ArgParseState {
     locale: hemo.core.Locale
     live: bool = false
     base_url: str = ""
+    ent_provider: hemo.ent.ProviderKind = .Auto
     fixtures_dir: str = "fixtures"
     semester_id: str = ""
     course_id: u64 = 101
@@ -74,6 +76,7 @@ priv fn parse_args(
         locale: state.locale,
         live: state.live,
         base_url: state.base_url,
+        ent_provider: state.ent_provider,
         fixtures_dir: state.fixtures_dir,
         semester_id: state.semester_id,
         course_id: state.course_id,
@@ -107,7 +110,7 @@ priv fn render_help() -> str needs { hemo.core.I18n } {
     let cmd_label = hemo.core.I18n.translate(.CliUsageCommands)
     let flags = hemo.core.I18n.translate(.CliUsageFlags)
     let services = "demo | scodoc <probe|init|semesters|bulletin|absences|histograms> | moodle <public-config|site-info|courses|contents|assignments|files|announcements> | ent <probe|dashboard|apps|news|courses|tasks|bookmarks|spaces|preferences>"
-    "${banner}\n${note}\n\n${header}\n${cmd_label}: ${services}\n${flags}  --semester <id>  --course <id>\n"
+    "${banner}\n${note}\n\n${header}\n${cmd_label}: ${services}\n${flags}  --provider <auto|typo3>  --semester <id>  --course <id>\n"
 }
 
 priv fn consume_token(
@@ -152,6 +155,8 @@ priv fn apply_value_flag(
     let flag = args[index]
     if flag == "--url" {
         state.base_url = next_value(args, index, flag)?
+    } else if flag == "--provider" {
+        state.ent_provider = hemo.ent.ProviderKind.from_str(next_value(args, index, flag)?)?
     } else if flag == "--lang" {
         state.locale = hemo.core.Locale.from_str(next_value(args, index, flag)?)?
     } else if flag == "--fixtures" {

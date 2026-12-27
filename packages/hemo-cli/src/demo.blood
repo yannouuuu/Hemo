@@ -29,8 +29,8 @@ priv fn moodle_config() -> hemo.moodle.Config {
     hemo.moodle.Config { base_url: "https://moodle.mock.local", cache_ttl_ms: 300_000 }
 }
 
-priv fn ent_config() -> hemo.ent.Config {
-    hemo.ent.Config { base_url: "https://ent.mock.local", cache_ttl_ms: 300_000 }
+priv fn ent_config(provider: hemo.ent.ProviderKind) -> hemo.ent.Config {
+    hemo.ent.Config { base_url: "https://ent.mock.local", provider, cache_ttl_ms: 300_000 }
 }
 
 priv fn build_mock_auth() -> hemo.core.AuthTable {
@@ -63,10 +63,10 @@ priv fn build_mock_http(
 ) -> hemo.core.MockHttpTable needs { std.sys.Fs } fails { hemo.core.Error } {
     let scodoc = scodoc_config()
     let moodle = moodle_config()
-    let ent = ent_config()
+    let ent = ent_config(.Auto)
     let scodoc_dir = std.path.join(fixtures_dir, "scodoc")
     let moodle_dir = std.path.join(fixtures_dir, "moodle")
-    let ent_dir = std.path.join(fixtures_dir, "ent")
+    let ent_dir = std.path.join(std.path.join(fixtures_dir, "ent"), "typo3")
     let site_info_raw = hemo.core.load_fixture(std.path.join(moodle_dir, "site_info.json"))?
     let user = hemo.moodle.parse_site_info(site_info_raw)?
     let sem_id = if semester_id.is_empty() { "142" } else { semester_id }
@@ -119,27 +119,27 @@ priv fn ent_fixture_routes(
     let home_file = if probe_mode { "public.html" } else { "dashboard.html" }
     [
         hemo.core.FixtureRoute {
-            url: hemo.ent.home_url(ent),
+            url: hemo.ent.typo3.home_url(ent),
             path: std.path.join(dir, home_file),
         },
         hemo.core.FixtureRoute {
-            url: hemo.ent.apps_url(ent),
+            url: hemo.ent.typo3.apps_url(ent),
             path: std.path.join(dir, "apps.html"),
         },
         hemo.core.FixtureRoute {
-            url: hemo.ent.news_url(ent),
+            url: hemo.ent.typo3.news_url(ent),
             path: std.path.join(dir, "news.html"),
         },
         hemo.core.FixtureRoute {
-            url: hemo.ent.moodle_courses_url(ent),
+            url: hemo.ent.typo3.moodle_courses_url(ent),
             path: std.path.join(dir, "courses.html"),
         },
         hemo.core.FixtureRoute {
-            url: hemo.ent.spaces_url(ent),
+            url: hemo.ent.typo3.spaces_url(ent),
             path: std.path.join(dir, "spaces.html"),
         },
         hemo.core.FixtureRoute {
-            url: hemo.ent.preferences_url(ent),
+            url: hemo.ent.typo3.preferences_url(ent),
             path: std.path.join(dir, "preferences.html"),
         },
     ]
@@ -207,7 +207,12 @@ priv fn execute(options: CliOptions) -> str needs { std.sys.Fs } fails { hemo.co
         hemo.core.Logger.Memory(),
         hemo.core.I18n.Catalog(options.locale),
     } {
-        dispatch_mock_command(scodoc_config(), moodle_config(), ent_config(), options)?
+        dispatch_mock_command(
+            scodoc_config(),
+            moodle_config(),
+            ent_config(options.ent_provider),
+            options,
+        )?
     }
 }
 

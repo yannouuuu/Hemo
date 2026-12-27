@@ -18,9 +18,10 @@ test "parse_args handles scodoc, moodle, and ent subcommands, locale, and flags"
     assert probe_opts.live
     assert probe_opts.base_url == "https://iut.example.edu"
 
-    let ent_opts = parse_args(["ent", "apps", "--live", "--url", "https://ent.example.edu"], .En)?
+    let ent_opts = parse_args(["ent", "apps", "--live", "--provider", "typo3", "--url", "https://ent.example.edu"], .En)?
     assert ent_opts.command == .EntApps
     assert ent_opts.live
+    assert ent_opts.ent_provider == .Typo3Portal
     assert ent_opts.base_url == "https://ent.example.edu"
 
     let site_opts = parse_args(["moodle", "site-info", "--lang", "fr"], .En)?
@@ -53,7 +54,7 @@ test "execute demo works fully offline against MemFs and produces valid JSON" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/fx/scodoc")?
         std.sys.Fs.make_dir_all("/fx/moodle")?
-        std.sys.Fs.make_dir_all("/fx/ent")?
+        std.sys.Fs.make_dir_all("/fx/ent/typo3")?
         std.sys.write_text("/fx/scodoc/init.json", r#"{"auth":{"session":"20250042","statut":10},"config":{"name":"Camille","statut":10},"semestres":[{"formsemestre_id":142,"semestre_id":3,"titre":"S3","annee_scolaire":"2025-2026"}]}"#)?
         std.sys.write_text("/fx/scodoc/semesters.json", r#"[{"formsemestre_id":142,"semestre_id":3,"titre":"S3","annee_scolaire":"2025-2026"}]"#)?
         std.sys.write_text("/fx/scodoc/bulletin.json", r#"{"relevé":{"type":"BUT","publie":true,"etudiant":{"nom":"EXEMPLE","prenom":"Camille","code_nip":"20250042"},"semestre":{"numero":3,"notes":{"value":"15.0"},"rang":{"value":1,"total":20}},"ues":{},"ressources":{},"saes":{}},"absences":[]}"#)?
@@ -64,13 +65,13 @@ test "execute demo works fully offline against MemFs and produces valid JSON" {
         std.sys.write_text("/fx/moodle/assignments.json", r#"{"courses":[{"id":101,"assignments":[]}]}"#)?
         std.sys.write_text("/fx/moodle/contents.json", r#"[]"#)?
         std.sys.write_text("/fx/moodle/announcements.json", r#"{"discussions":[]}"#)?
-        std.sys.write_text("/fx/ent/public.html", r#"<html><title>ENT</title><div class="ent-wrapper--nologin"><a href="/?tx_ul2fecas_pi1%5Bcmd%5D=CASLOG">Login</a></div></html>"#)?
-        std.sys.write_text("/fx/ent/dashboard.html", r#"<html><button id="dropdownConnexion"><strong>Camille Exemple</strong></button><div id="dashcontent-1" data-id="1" class="box dashboard__box" data-label="Apps"></div></html>"#)?
-        std.sys.write_text("/fx/ent/apps.html", r#"<html><ul class="applist__menu"></ul></html>"#)?
-        std.sys.write_text("/fx/ent/news.html", r#"<html><ul></ul></html>"#)?
-        std.sys.write_text("/fx/ent/courses.html", r#"<html><ul></ul></html>"#)?
-        std.sys.write_text("/fx/ent/spaces.html", r#"<html><div data-udashboard-token="tok"></div></html>"#)?
-        std.sys.write_text("/fx/ent/preferences.html", r#"<html><div data-udashboard-token="tok"></div></html>"#)?
+        std.sys.write_text("/fx/ent/typo3/public.html", r#"<html><title>ENT</title><div class="ent-wrapper--nologin"><a href="/?tx_ul2fecas_pi1%5Bcmd%5D=CASLOG">Login</a></div></html>"#)?
+        std.sys.write_text("/fx/ent/typo3/dashboard.html", r#"<html><button id="dropdownConnexion"><strong>Camille Exemple</strong></button><div id="dashcontent-1" data-id="1" class="box dashboard__box" data-label="Apps"></div></html>"#)?
+        std.sys.write_text("/fx/ent/typo3/apps.html", r#"<html><ul class="applist__menu"></ul></html>"#)?
+        std.sys.write_text("/fx/ent/typo3/news.html", r#"<html><ul></ul></html>"#)?
+        std.sys.write_text("/fx/ent/typo3/courses.html", r#"<html><ul></ul></html>"#)?
+        std.sys.write_text("/fx/ent/typo3/spaces.html", r#"<html><div data-udashboard-token="tok"></div></html>"#)?
+        std.sys.write_text("/fx/ent/typo3/preferences.html", r#"<html><div data-udashboard-token="tok"></div></html>"#)?
 
         let options = parse_args(["demo", "--lang", "fr", "--fixtures", "/fx", "--logs", "--compact"], .En)?
         let output = execute(options)?
@@ -94,6 +95,7 @@ test "repository synthetic fixtures parse cleanly across scodoc, moodle, and ent
         assert demo_cur.field("data")?.field("ent_dashboard")?.field("tasks")?.index(0)?.field("id")?.as_str()? == "701"
 
         let ent_probe = execute(parse_args(["ent", "probe", "--fixtures", "fixtures", "--compact"], .En)?)?
+        assert std.json.Cursor.new(ent_probe).field("data")?.field("provider")?.as_str()? == "Typo3Portal"
         assert std.json.Cursor.new(ent_probe).field("data")?.field("public_apps")?.index(0)?.field("title")?.as_str()? == "Activate my account"
 
         let ent_apps = execute(parse_args(["ent", "apps", "--fixtures", "fixtures", "--compact"], .En)?)?
