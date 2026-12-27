@@ -98,5 +98,6 @@ priv fn from_client_response(response: http.ClientResponse) -> hemo.core.HttpRes
         status: response.status,
         headers,
         body,
+        final_url: response.url.clone(),
     }
 }

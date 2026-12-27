@@ -50,7 +50,9 @@ pub fn build_cas_post_body(username: str, password: str, execution: str) -> str 
 
 /// Performs an Apereo CAS SSO login for a target service URL via `hemo.core.Http`
 /// (with cookies & redirects active in the enclosing `provide` stack) and returns
-/// the landed HTML body. Credentials are never logged or stored.
+/// the landed HTML body. Uses the post-redirect `final_url` when submitting the
+/// form so any university CAS endpoint works without hardcoded hosts.
+/// Credentials are never logged or stored.
 pub fn perform_cas_login(
     cas_login_url: str,
     username: str,
@@ -69,14 +71,18 @@ pub fn perform_cas_login(
     let .Some(execution) = extract_hidden_input(get_resp.body, "execution") else {
         fail hemo.core.Error.cas_rejected("missing CAS execution token")
     }
+    let post_url = if !get_resp.final_url.is_empty() { get_resp.final_url } else { cas_login_url }
     let body = build_cas_post_body(username, password, execution)
-    let post_req = hemo.core.HttpRequest.post(cas_login_url, body)
+    let post_req = hemo.core.HttpRequest.post(post_url, body)
         .with_header("Content-Type", "application/x-www-form-urlencoded")
     let post_resp = hemo.core.Http.send(post_req)?
     if !post_resp.is_ok() {
         fail hemo.core.Error.cas_rejected("CAS login submit HTTP ${post_resp.status}")
     }
-    hemo.core.log_info(.LogCasValidated, cas_login_url)
+    if extract_hidden_input(post_resp.body, "execution") is .Some(_) {
+        fail hemo.core.Error.cas_rejected("CAS rejected credentials and returned login form")
+    }
+    hemo.core.log_info(.LogCasValidated, post_url)
     post_resp.body
 }
 

@@ -1,0 +1,162 @@
+/// Automatic TLS 1.2 compatibility layer for `hemo.live`.
+/// Uses Blood's native TLS 1.3 `http.Client` first; if an older university host
+/// rejects TLS 1.3 with Alert 70 (`protocol_version`), switches the session
+/// cleanly to the OS TLS stack (`curl` via `std.sys.spawn_io`) while keeping
+/// POST bodies strictly on stdin pipes (never in process argv or on disk).
+namespace hemo.live
+
+priv const CURL_META_SEP: str = "\n__HEMO_META__\n"
+
+/// Stateful `hemo.core.Http` layer that prefers native Blood TLS 1.3 and
+/// automatically switches to OS TLS 1.2 compatibility on `Alert { code: 70 }`.
+pub layer Http.LiveAuto(cookie_file: str): hemo.core.Http needs { http.Client, std.sys.Process } {
+    let state: Shared<Mutex<CompatState>> = make_compat_state()
+
+    fn send(request: hemo.core.HttpRequest) -> hemo.core.HttpResponse fails { hemo.core.Error } {
+        let enabled = state.with_mutex { s => s.enabled }
+        if enabled {
+            return send_system_tls(cookie_file, request)?
+        }
+        let client_req = to_client_request(request)?
+        try {
+            let response = http.Client.execute(client_req)?
+            from_client_response(response)
+        } catch {
+            err => {
+                let desc = err.describe()
+                if is_tls_version_alert(desc) {
+                    state.with_mutex { s => s.enabled = true }
+                    send_system_tls(cookie_file, request)?
+                } else {
+                    fail hemo.core.Error.transport(desc)
+                }
+            }
+        }
+    }
+}
+
+/// Returns true when a Blood TLS handshake error indicates a TLS 1.2-only server
+/// rejecting TLS 1.3 with RFC 8446 Alert 70 (`protocol_version`).
+pub fn is_tls_version_alert(description: str) -> bool {
+    description.contains("code: 70") || description.contains("protocol_version")
+}
+
+/// Parses the stdout produced by `send_system_tls` (`<body>\n__HEMO_META__\n<code>\n<url>`).
+pub fn parse_curl_response(raw_stdout: str) -> hemo.core.HttpResponse fails { hemo.core.Error } {
+    let sep_pos = find_last(raw_stdout, CURL_META_SEP)
+    let .Some(idx) = sep_pos else {
+        fail hemo.core.Error.transport("system TLS transport returned truncated metadata")
+    }
+    let body_view: view str = raw_stdout[0..idx]
+    let meta_start = idx + CURL_META_SEP.len()
+    let meta_view: view str = raw_stdout[meta_start..raw_stdout.len()]
+    let lines = meta_view.to_owned().lines()
+    if lines.len() < 2 {
+        fail hemo.core.Error.transport("system TLS transport missing status or effective URL")
+    }
+    let status = parse_status_code(lines[0].trim())?
+    let final_url = lines[1].trim()
+    hemo.core.HttpResponse {
+        status,
+        headers: [],
+        body: body_view.to_owned(),
+        final_url,
+    }
+}
+
+/// Executes a single HTTP request through the OS `curl` binary with cookie jar
+/// persistence and stdin-piped POST bodies (never placing credentials in argv).
+priv fn send_system_tls(
+    cookie_file: str,
+    request: hemo.core.HttpRequest,
+) -> hemo.core.HttpResponse needs { std.sys.Process } fails { hemo.core.Error } {
+    let cmd = build_curl_command(cookie_file, request)
+    let child = try {
+        std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    } catch {
+        err => fail hemo.core.Error.transport("system TLS spawn failed: ${err}")
+    }
+    if request.method is .Post {
+        try {
+            child.write_all(std.bytes.of_str(request.body))?
+        } catch {
+            err => {
+                child.abort()
+                fail hemo.core.Error.transport("system TLS stdin write failed: ${err}")
+            }
+        }
+    }
+    child.close_stdin()
+    let output = try {
+        child.close()?
+    } catch {
+        err => fail hemo.core.Error.transport("system TLS wait failed: ${err}")
+    }
+    if !(output.status is .Code { code: 0 }) {
+        fail hemo.core.Error.transport("system TLS request failed: ${output.stderr.trim()}")
+    }
+    parse_curl_response(output.stdout)?
+}
+
+priv fn build_curl_command(cookie_file: str, request: hemo.core.HttpRequest) -> std.sys.Command {
+    let cmd = std.sys.command("curl")
+    cmd.args.push("-sS")
+    cmd.args.push("-L")
+    cmd.args.push("--compressed")
+    cmd.args.push("-b")
+    cmd.args.push(cookie_file.clone())
+    cmd.args.push("-c")
+    cmd.args.push(cookie_file.clone())
+    if request.method is .Post {
+        // `--data-binary @-` sends POST initially and switches to GET on 302/303.
+        cmd.args.push("--data-binary")
+        cmd.args.push("@-")
+    }
+    for h in request.headers {
+        if !h.value.is_empty() {
+            cmd.args.push("-H")
+            cmd.args.push("${h.name}: ${h.value}")
+        }
+    }
+    cmd.args.push("-w")
+    cmd.args.push("${CURL_META_SEP}%{http_code}\n%{url_effective}")
+    cmd.args.push(request.url.clone())
+    cmd
+}
+
+priv fn parse_status_code(raw: str) -> u16 fails { hemo.core.Error } {
+    let parsed = try {
+        std.num.parse_u64(raw)?
+    } catch {
+        std.Malformed { .. } => fail hemo.core.Error.transport("invalid HTTP status '${raw}'")
+        std.Overflow { .. } => fail hemo.core.Error.transport("invalid HTTP status '${raw}'")
+    }
+    if parsed > 999 {
+        fail hemo.core.Error.transport("HTTP status out of range: '${raw}'")
+    }
+    parsed.to_u16()
+}
+
+priv fn find_last(haystack: str, needle: str) -> Option<u64> {
+    let found: Option<u64> = .None
+    let pos: u64 = 0
+    while pos <= haystack.len() {
+        let next = try {
+            haystack.find_from(needle, pos)?
+        } catch {
+            NotFound { .. } => break
+        }
+        found = .Some(next)
+        pos = next + 1
+    }
+    found
+}
+
+@derive(Copy)
+priv struct CompatState {
+    enabled: bool
+}
+
+priv fn make_compat_state() -> Shared<Mutex<CompatState>> {
+    Shared.new_mutex(CompatState { enabled: false })
+}

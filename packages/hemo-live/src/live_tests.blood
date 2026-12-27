@@ -47,3 +47,40 @@ test "perform_cas_login drives GET form then POST submit through hemo.core.Http"
         assert reqs[1].body.contains("execution=exec-42")
     }
 }
+
+test "perform_cas_login submits to redirected final_url for cross-host CAS discovery" {
+    let entry_url = "https://scodoc.mock.local/services/doAuth.php?href=https%3A%2F%2Fscodoc.mock.local%2F"
+    let cas_final = "https://cas.mock.local/login?service=https%3A%2F%2Fscodoc.mock.local%2Fservices%2FdoAuth.php"
+    let form_resp = hemo.core.HttpResponse {
+        status: 200,
+        body: r#"<form method="post"><input type="hidden" name="execution" value="exec-99"/></form>"#,
+        final_url: cas_final.clone(),
+    }
+    let table = hemo.core.MockHttpTable.new()
+        .with_response(entry_url, move form_resp)
+        .with_ok(cas_final, "<html><body>Portal Ready</body></html>")
+
+    provide {
+        hemo.core.Http.Mock(move table),
+        hemo.core.Clock.Fixed(1_000),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.En),
+    } {
+        let html = perform_cas_login(entry_url, "student-demo-01", "synthetic-pass")?
+        assert html.contains("Portal Ready")
+        let reqs = hemo.core.HttpControl.requests()
+        assert reqs.len() == 2
+        assert reqs[0].url == entry_url
+        assert reqs[1].url == cas_final
+    }
+}
+
+test "parse_curl_response extracts body, HTTP status, and post-redirect URL" {
+    let raw = "{\"redirect\":\"/services/doAuth.php\"}\n__HEMO_META__\n200\nhttps://iut.example.edu/services/data.php"
+    let resp = parse_curl_response(raw)?
+    assert resp.status == 200
+    assert resp.body == r#"{"redirect":"/services/doAuth.php"}"#
+    assert resp.final_url == "https://iut.example.edu/services/data.php"
+    assert is_tls_version_alert("tls handshake: Error.Alert { code: 70, at: Phase.ServerHello }")
+    assert !is_tls_version_alert("connection refused")
+}
