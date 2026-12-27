@@ -52,7 +52,7 @@ See `docs/adding-a-service.md` for full examples. Summary:
 1. Create `packages/hemo-<service>/package.blood` with `caps: []` and a path `Dep` on `../hemo-core` (`caps: []`), and register the folder in `workspace.blood`.
 2. Split code cleanly under `src/`: `types.blood` (strict `@derive(Eq, Show, std.Json)` models + `Config`), `parse.blood` (pure parsers returning `fails { hemo.core.Error }`), `client.blood` (URL helpers + `hemo.core.fetch_authenticated_cached` + `MessageKey` logging), and `<service>_tests.blood`.
 3. Add synthetic fixtures under `fixtures/<service>/`.
-4. Optionally wire the new module into `packages/hemo-cli/` and update `CliUsageCommands` in both `i18n_en.blood` and `i18n_fr.blood`.
+4. Optionally wire the new module into `packages/hemo-cli/` (`src/args.blood` and `src/demo.blood`) without touching `hemo-core`.
 
 ## 5. Required Verification Before Completing a Task
 

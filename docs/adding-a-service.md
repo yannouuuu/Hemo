@@ -63,8 +63,7 @@ Use `namespace hemo.<service>` and model clean domain types with `@derive(Eq, Sh
 If the new service should appear in the offline demo CLI:
 
 1. Add the path dependency in `packages/hemo-cli/package.blood` (keep `caps: []` on the `Dep`).
-2. Add the subcommand in `packages/hemo-cli/src/args.blood` and mock routes in `packages/hemo-cli/src/demo.blood`.
-3. Update `CliUsageCommands` in `packages/hemo-core/src/i18n_en.blood` and `i18n_fr.blood`.
+2. Add the subcommand and help entry in `packages/hemo-cli/src/args.blood` and mock routes in `packages/hemo-cli/src/demo.blood` (no edits to `hemo-core` required).
 
 ### 7. Verify everything
 
