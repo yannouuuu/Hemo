@@ -31,7 +31,6 @@ priv fn execute_live(
         http.DnsLookup,
         http.Client.Live,
         http.Client.Cookies(jar),
-        http.Client.Redirects(http.RedirectConfig {}),
         http.Client.Decompress(16_777_216),
         hemo.live.Http.LiveAuto(cookie_file),
         hemo.live.Clock.Live,
@@ -42,6 +41,8 @@ priv fn execute_live(
     } {
         if is_scodoc_command(options.command) {
             run_live_scodoc_session(hemo.scodoc.Config { base_url }, options)?
+        } else if is_ent_command(options.command) {
+            run_live_ent_session(hemo.ent.Config { base_url }, options)?
         } else {
             run_live_moodle_session(hemo.moodle.Config { base_url }, options)?
         }
@@ -273,12 +274,60 @@ priv fn run_moodle_with_cas(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Live ENT session (instance-agnostic CAS discovery or raw CookieJar)
+// ---------------------------------------------------------------------------
+
+priv fn run_live_ent_session(
+    ent_cfg: hemo.ent.Config,
+    options: CliOptions,
+) -> str needs {
+    std.sys.Env,
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    if options.command is .EntProbe {
+        return provide { hemo.live.Auth.Anonymous } {
+            dispatch_ent_command(ent_cfg, options, .CliLiveComplete)?
+        }
+    }
+    if std.sys.Env.var("HEMO_ENT_COOKIE") is .Some(cookie) && !cookie.is_empty() {
+        let session = hemo.core.AuthSession {
+            service_id: "ent",
+            kind: .CookieJar,
+            token: cookie,
+            expires_at_ms: std.u64.MAX,
+        }
+        return provide { hemo.live.Auth.Static(move session) } {
+            dispatch_ent_command(ent_cfg, options, .CliLiveComplete)?
+        }
+    }
+    let user_opt = std.sys.Env.var("HEMO_CAS_USER")
+    let pass_opt = std.sys.Env.var("HEMO_CAS_PASS")
+    if user_opt is .Some(username) && pass_opt is .Some(password) && !username.is_empty() {
+        let info = hemo.ent.discover_portal_info(ent_cfg)?
+        let _ = hemo.live.perform_cas_login(info.login_url, username, password)?
+        return provide { hemo.live.Auth.Anonymous } {
+            dispatch_ent_command(ent_cfg, options, .CliLiveComplete)?
+        }
+    }
+    fail hemo.core.Error.auth_required("set HEMO_CAS_USER + HEMO_CAS_PASS or HEMO_ENT_COOKIE")
+}
+
 priv fn resolve_live_url(options: CliOptions) -> str needs { std.sys.Env } fails { hemo.core.Error } {
     if !options.base_url.is_empty() {
         return options.base_url.clone()
     }
     let env_name = if is_scodoc_command(options.command) {
         "HEMO_SCODOC_URL"
+    } else if is_ent_command(options.command) {
+        "HEMO_ENT_URL"
     } else {
         "HEMO_MOODLE_URL"
     }

@@ -19,6 +19,15 @@ priv enum Command {
     MoodleAssignments
     MoodleFiles
     MoodleAnnouncements
+    EntProbe
+    EntDashboard
+    EntApps
+    EntNews
+    EntCourses
+    EntTasks
+    EntBookmarks
+    EntSpaces
+    EntPreferences
 }
 
 priv struct CliOptions {
@@ -82,6 +91,14 @@ priv fn is_scodoc_command(command: Command) -> bool {
     }
 }
 
+/// Returns true when `command` targets the ENT portal module.
+priv fn is_ent_command(command: Command) -> bool {
+    match command {
+        .EntProbe | .EntDashboard | .EntApps | .EntNews | .EntCourses | .EntTasks | .EntBookmarks | .EntSpaces | .EntPreferences => true
+        _ => false
+    }
+}
+
 /// Renders localized CLI usage instructions using `hemo.core.I18n`.
 priv fn render_help() -> str needs { hemo.core.I18n } {
     let banner = hemo.core.I18n.translate(.CliBanner)
@@ -89,7 +106,7 @@ priv fn render_help() -> str needs { hemo.core.I18n } {
     let header = hemo.core.I18n.translate(.CliUsageHeader)
     let cmd_label = hemo.core.I18n.translate(.CliUsageCommands)
     let flags = hemo.core.I18n.translate(.CliUsageFlags)
-    let services = "demo | scodoc <probe|init|semesters|bulletin|absences|histograms> | moodle <public-config|site-info|courses|contents|assignments|files|announcements>"
+    let services = "demo | scodoc <probe|init|semesters|bulletin|absences|histograms> | moodle <public-config|site-info|courses|contents|assignments|files|announcements> | ent <probe|dashboard|apps|news|courses|tasks|bookmarks|spaces|preferences>"
     "${banner}\n${note}\n\n${header}\n${cmd_label}: ${services}\n${flags}  --semester <id>  --course <id>\n"
 }
 
@@ -187,6 +204,9 @@ priv fn resolve_command(positionals: Vec<str>) -> Command fails { hemo.core.Erro
     if first == "moodle" {
         return resolve_moodle_command(positionals)?
     }
+    if first == "ent" {
+        return resolve_ent_command(positionals)?
+    }
     fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, first)
 }
 
@@ -233,5 +253,33 @@ priv fn resolve_moodle_command(positionals: Vec<str>) -> Command fails { hemo.co
         .MoodleAnnouncements
     } else {
         fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "moodle $sub")
+    }
+}
+
+priv fn resolve_ent_command(positionals: Vec<str>) -> Command fails { hemo.core.Error } {
+    if positionals.len() < 2 {
+        return .EntDashboard
+    }
+    let sub = positionals[1]
+    if sub == "probe" {
+        .EntProbe
+    } else if sub == "dashboard" || sub == "home" {
+        .EntDashboard
+    } else if sub == "apps" || sub == "applications" {
+        .EntApps
+    } else if sub == "news" || sub == "actualites" {
+        .EntNews
+    } else if sub == "courses" {
+        .EntCourses
+    } else if sub == "tasks" || sub == "todos" {
+        .EntTasks
+    } else if sub == "bookmarks" || sub == "signets" {
+        .EntBookmarks
+    } else if sub == "spaces" || sub == "espaces" {
+        .EntSpaces
+    } else if sub == "preferences" || sub == "prefs" {
+        .EntPreferences
+    } else {
+        fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "ent $sub")
     }
 }

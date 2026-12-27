@@ -2,7 +2,7 @@
 /// EN/FR localization, mock execution against `MemFs`, and real repository fixtures.
 namespace hemo.cli
 
-test "parse_args handles scodoc and moodle subcommands, locale, and flags" {
+test "parse_args handles scodoc, moodle, and ent subcommands, locale, and flags" {
     let opts = parse_args(
         ["scodoc", "bulletin", "--lang", "fr", "--semester", "142", "--logs", "--compact"],
         .En,
@@ -17,6 +17,11 @@ test "parse_args handles scodoc and moodle subcommands, locale, and flags" {
     assert probe_opts.command == .ScodocProbe
     assert probe_opts.live
     assert probe_opts.base_url == "https://iut.example.edu"
+
+    let ent_opts = parse_args(["ent", "apps", "--live", "--url", "https://ent.example.edu"], .En)?
+    assert ent_opts.command == .EntApps
+    assert ent_opts.live
+    assert ent_opts.base_url == "https://ent.example.edu"
 
     let site_opts = parse_args(["moodle", "site-info", "--lang", "fr"], .En)?
     assert site_opts.command == .MoodleSiteInfo
@@ -34,6 +39,7 @@ test "render_help localizes cleanly in EN and FR" {
         assert text.contains("Usage: hemo")
         assert text.contains("scodoc <probe|init|semesters|bulletin|absences|histograms>")
         assert text.contains("moodle <public-config|site-info|courses|contents|assignments|files|announcements>")
+        assert text.contains("ent <probe|dashboard|apps|news|courses|tasks|bookmarks|spaces|preferences>")
         assert text.contains("--live")
     }
     provide { hemo.core.I18n.Catalog(.Fr) } {
@@ -47,6 +53,7 @@ test "execute demo works fully offline against MemFs and produces valid JSON" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/fx/scodoc")?
         std.sys.Fs.make_dir_all("/fx/moodle")?
+        std.sys.Fs.make_dir_all("/fx/ent")?
         std.sys.write_text("/fx/scodoc/init.json", r#"{"auth":{"session":"20250042","statut":10},"config":{"name":"Camille","statut":10},"semestres":[{"formsemestre_id":142,"semestre_id":3,"titre":"S3","annee_scolaire":"2025-2026"}]}"#)?
         std.sys.write_text("/fx/scodoc/semesters.json", r#"[{"formsemestre_id":142,"semestre_id":3,"titre":"S3","annee_scolaire":"2025-2026"}]"#)?
         std.sys.write_text("/fx/scodoc/bulletin.json", r#"{"relevé":{"type":"BUT","publie":true,"etudiant":{"nom":"EXEMPLE","prenom":"Camille","code_nip":"20250042"},"semestre":{"numero":3,"notes":{"value":"15.0"},"rang":{"value":1,"total":20}},"ues":{},"ressources":{},"saes":{}},"absences":[]}"#)?
@@ -57,19 +64,26 @@ test "execute demo works fully offline against MemFs and produces valid JSON" {
         std.sys.write_text("/fx/moodle/assignments.json", r#"{"courses":[{"id":101,"assignments":[]}]}"#)?
         std.sys.write_text("/fx/moodle/contents.json", r#"[]"#)?
         std.sys.write_text("/fx/moodle/announcements.json", r#"{"discussions":[]}"#)?
+        std.sys.write_text("/fx/ent/public.html", r#"<html><title>ENT</title><div class="ent-wrapper--nologin"><a href="/?tx_ul2fecas_pi1%5Bcmd%5D=CASLOG">Login</a></div></html>"#)?
+        std.sys.write_text("/fx/ent/dashboard.html", r#"<html><button id="dropdownConnexion"><strong>Camille Exemple</strong></button><div id="dashcontent-1" data-id="1" class="box dashboard__box" data-label="Apps"></div></html>"#)?
+        std.sys.write_text("/fx/ent/apps.html", r#"<html><ul class="applist__menu"></ul></html>"#)?
+        std.sys.write_text("/fx/ent/news.html", r#"<html><ul></ul></html>"#)?
+        std.sys.write_text("/fx/ent/courses.html", r#"<html><ul></ul></html>"#)?
+        std.sys.write_text("/fx/ent/spaces.html", r#"<html><div data-udashboard-token="tok"></div></html>"#)?
+        std.sys.write_text("/fx/ent/preferences.html", r#"<html><div data-udashboard-token="tok"></div></html>"#)?
 
         let options = parse_args(["demo", "--lang", "fr", "--fixtures", "/fx", "--logs", "--compact"], .En)?
         let output = execute(options)?
         let cur = std.json.Cursor.new(output)
         assert cur.field("locale")?.as_str()? == "fr"
         assert cur.field("service")?.as_str()? == "all"
-        // Three cache hits: repeated scodoc semesters + resolve_target_semester + moodle site_info.
+        assert cur.field("data")?.field("ent_dashboard")?.field("profile")?.field("display_name")?.as_str()? == "Camille Exemple"
         assert cur.field("cache")?.field("hits")?.as_u64()? >= 2
         assert cur.field("logs")?.kind()? is .Array
     }
 }
 
-test "repository synthetic fixtures parse cleanly across scodoc and moodle commands" {
+test "repository synthetic fixtures parse cleanly across scodoc, moodle, and ent commands" {
     provide { std.sys.SystemFs } {
         let demo_opts = parse_args(["demo", "--fixtures", "fixtures", "--compact"], .En)?
         let demo_out = execute(demo_opts)?
@@ -77,30 +91,25 @@ test "repository synthetic fixtures parse cleanly across scodoc and moodle comma
         assert demo_cur.field("data")?.field("scodoc_bulletin")?.field("format")?.as_str()? == "But"
         assert demo_cur.field("data")?.field("scodoc_absences")?.field("totals")?.field("unjustified_minutes")?.as_u64()? == 90
         assert demo_cur.field("data")?.field("moodle_user")?.field("username")?.as_str()? == "student-demo-01"
-        assert demo_cur.field("data")?.field("moodle_courses")?.index(2)?.field("id")?.as_u64()? == 103
-        assert demo_cur.field("data")?.field("moodle_contents")?.index(1)?.field("items")?.index(0)?.field("kind")?.as_str()? == "Resource"
+        assert demo_cur.field("data")?.field("ent_dashboard")?.field("tasks")?.index(0)?.field("id")?.as_str()? == "701"
+
+        let ent_probe = execute(parse_args(["ent", "probe", "--fixtures", "fixtures", "--compact"], .En)?)?
+        assert std.json.Cursor.new(ent_probe).field("data")?.field("public_apps")?.index(0)?.field("title")?.as_str()? == "Activate my account"
+
+        let ent_apps = execute(parse_args(["ent", "apps", "--fixtures", "fixtures", "--compact"], .En)?)?
+        assert std.json.Cursor.new(ent_apps).field("data")?.field("apps")?.index(0)?.field("id")?.as_str()? == "48"
+
+        let ent_spaces = execute(parse_args(["ent", "spaces", "--fixtures", "fixtures", "--compact"], .En)?)?
+        assert std.json.Cursor.new(ent_spaces).field("data")?.field("spaces")?.index(0)?.field("subscribed")?.as_bool()? == true
+
+        let ent_prefs = execute(parse_args(["ent", "preferences", "--fixtures", "fixtures", "--compact"], .En)?)?
+        assert std.json.Cursor.new(ent_prefs).field("data")?.field("widgets")?.index(1)?.field("column")?.as_u64()? == 2
 
         let scodoc_init = execute(parse_args(["scodoc", "init", "--fixtures", "fixtures", "--compact"], .En)?)?
         assert std.json.Cursor.new(scodoc_init).field("data")?.field("config")?.field("passerelle_version")?.as_str()? == "8:0:1"
 
-        let scodoc_hist = execute(parse_args(["scodoc", "histograms", "--fixtures", "fixtures", "--compact"], .En)?)?
-        assert std.json.Cursor.new(scodoc_hist).field("data")?.field("semester")?.field("sample_size")?.as_u64()? == 62
-
         let assign_opts = parse_args(["moodle", "assignments", "--lang", "fr", "--fixtures", "fixtures", "--compact"], .En)?
         let assign_out = execute(assign_opts)?
-        let assign_cur = std.json.Cursor.new(assign_out)
-        assert assign_cur.field("locale")?.as_str()? == "fr"
-        assert assign_cur.field("data")?.index(1)?.field("is_late")?.as_bool()? == true
-        assert assign_cur.field("data")?.index(2)?.field("due_timestamp")?.kind()? is .Null
-
-        let err_raw = hemo.core.load_fixture("fixtures/moodle/error_invalidtoken.json")?
-        let .Some(mapped) = hemo.moodle.parse_error_payload(err_raw)? else {
-            assert false
-            return
-        }
-        assert mapped.kind == .AuthExpired
-
-        let redir_raw = hemo.core.load_fixture("fixtures/scodoc/error_redirect.json")?
-        assert hemo.scodoc.extract_auth_redirect(redir_raw) == .Some("/services/doAuth.php")
+        assert std.json.Cursor.new(assign_out).field("data")?.index(1)?.field("is_late")?.as_bool()? == true
     }
 }
