@@ -4,20 +4,9 @@
 namespace hemo.moodle
 
 /// Inspects a parsed JSON root for Moodle's `{"exception": ..., "errorcode": ...}`
-/// error envelope (which Moodle famously returns with HTTP 200 OK).
+/// error envelope (delegates to `errors.blood`).
 pub fn check_moodle_exception(root: std.json.DocNode) fails { hemo.core.Error } {
-    if !root.is_object() {
-        return
-    }
-    let .Some(_) = root.get("exception") else {
-        return
-    }
-    let code = opt_str(root, "errorcode") ?? "moodle_exception"
-    let message = opt_str(root, "message") ?? code
-    if code == "invalidtoken" || code == "accessexception" {
-        fail hemo.core.Error.auth_expired("${code}: ${message}")
-    }
-    fail hemo.core.Error.http_status(400, "${code}: ${message}")
+    check_exception(root)?
 }
 
 /// Parses `core_enrol_get_users_courses` JSON into `Vec<Course>`.
