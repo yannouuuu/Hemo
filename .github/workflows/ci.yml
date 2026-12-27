@@ -16,7 +16,7 @@ jobs:
       BLOOD_VERSION: "0.0.24"
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Clang toolchain
         run: |
@@ -32,6 +32,9 @@ jobs:
 
       - name: Show Blood version
         run: blood --version
+
+      - name: Fetch locked Blood packages
+        run: blood pkg fetch
 
       - name: Verify hemo-core remains service-agnostic
         run: |
@@ -49,7 +52,7 @@ jobs:
       - name: Run Blood test suite
         run: blood test
 
-      - name: Build CLI binary and run offline EN/FR mock demos
+      - name: Build CLI binary and run offline EN/FR demos
         run: |
           blood build hemo.cli.main -o ./hemo
           ./hemo --help
@@ -57,14 +60,17 @@ jobs:
           ./hemo demo --lang en --compact > /dev/null
           ./hemo demo --lang fr --logs --compact > /dev/null
           ./hemo scodoc bulletin --semester S3 --compact > /dev/null
+          ./hemo moodle site-info --compact > /dev/null
           ./hemo moodle courses --compact > /dev/null
+          ./hemo moodle contents --course 101 --compact > /dev/null
+          ./hemo moodle assignments --compact > /dev/null
 
   site:
     name: Static Site & Link Sanity Check
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Validate static monochrome landing page
         run: |

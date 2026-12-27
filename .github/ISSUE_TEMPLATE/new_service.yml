@@ -33,9 +33,9 @@ body:
   - type: checkboxes
     id: rules
     attributes:
-      label: Isolation & Security Confirmation
+      label: Isolation & Hygiene Confirmation
       options:
-        - label: Depends only on `hemo-core` with `caps: []` (zero real TLS, network calls, or credentials).
+        - label: Service package depends only on `hemo-core` with `caps: []` (reusing `hemo-live` for real HTTPS and `hemo-core` mocks for tests).
           required: true
-        - label: Contains strictly synthetic fixtures and full EN/FR localization where applicable.
+        - label: Contains strictly anonymized fixtures (zero committed credentials/personal data) and full EN/FR localization.
           required: true
