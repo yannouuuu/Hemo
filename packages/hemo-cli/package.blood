@@ -1,10 +1,12 @@
 Package {
     name: "hemo-cli"
     entry: "hemo.cli.main"
-    caps: [.Fs, .Env, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep { name: "hemo-core", source: .Path { path: "../hemo-core" }, caps: [] }
         Dep { name: "hemo-scodoc", source: .Path { path: "../hemo-scodoc" }, caps: [] }
         Dep { name: "hemo-moodle", source: .Path { path: "../hemo-moodle" }, caps: [] }
+        Dep { name: "hemo-live", source: .Path { path: "../hemo-live" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
 }

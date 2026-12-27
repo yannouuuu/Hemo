@@ -27,11 +27,12 @@ priv fn translate_fr(key: MessageKey) -> str {
         .LogServiceFetch => "Récupération d'une ressource de service universitaire"
         .LogServiceParsed => "Réponse du service universitaire normalisée"
 
-        .CliBanner => "hemo — boîte à outils API universitaire modulaire pilotée par effets"
-        .CliExperimentalWarning => "Projet expérimental utilisant uniquement des handlers simulés. Ne pas utiliser avec de vrais identifiants ni en production."
+        .CliBanner => "hemo — boîte à outils API universitaire modulaire pilotée par effets (100 % Blood)"
+        .CliExperimentalWarning => "Écrit 100 % en Blood avec couches d'effets HTTPS/CAS en direct et mocks hors-ligne."
         .CliUsageHeader => "Utilisation : hemo <commande> [options]"
         .CliUsageCommands => "Commandes"
-        .CliUsageFlags => "Options : --lang <en|fr>  --fixtures <dir>  --logs  --compact  -h/--help"
-        .CliDemoComplete => "Démo simulée terminée sans aucun appel réseau réel"
+        .CliUsageFlags => "Options : --live  --url <url_base>  --lang <en|fr>  --fixtures <dir>  --logs  --compact  -h/--help"
+        .CliDemoComplete => "Démo simulée terminée"
+        .CliLiveComplete => "Requête HTTPS Blood en direct terminée"
     }
 }

@@ -1,6 +1,5 @@
-/// Entry point for the Hemo offline mock demo CLI.
-/// Declares only `.Fs`, `.Env`, and `.Stdio` capabilities — network access is
-/// excluded at compile time by `package.blood`.
+/// Entry point for the Hemo CLI supporting both offline synthetic mocks and
+/// live 100% Blood HTTPS/TLS + CAS mode (`--live`).
 namespace hemo.cli
 
 priv fn detect_default_locale() -> hemo.core.Locale needs { std.sys.Env } {
@@ -26,8 +25,19 @@ priv fn render_error_json(locale: hemo.core.Locale, err: hemo.core.Error) -> str
     }
 }
 
-/// Parses arguments, runs the selected mock command, and writes JSON to stdout.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+/// Parses arguments, runs either live Blood HTTPS or offline mock handlers,
+/// and writes normalized JSON to stdout.
+pub fn main() -> u8 needs {
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Stdio,
+    std.sys.Clock,
+    std.sys.Net,
+    std.sys.Poll,
+    std.sys.Random,
+    std.sys.TlsRoots,
+    std.sys.Dns,
+} {
     let default_locale = detect_default_locale()
     let args = std.os.args()
     let parsed = try parse_args(args, default_locale)
@@ -40,8 +50,15 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     }
 
     let active_locale = options.locale
+    let is_live = options.live && !(options.command is .Help)
     try {
-        let output = execute(options)?
+        let output = if is_live {
+            provide { std.tasks.PoolTasks } {
+                execute_live(options)?
+            }
+        } else {
+            execute(options)?
+        }
         std.sys.Stdio.write_out(output)?
         0
     } catch {

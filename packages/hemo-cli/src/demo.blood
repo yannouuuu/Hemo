@@ -68,6 +68,10 @@ priv fn build_mock_http(
             path: std.path.join(scodoc_dir, "absences.json"),
         },
         hemo.core.FixtureRoute {
+            url: hemo.moodle.public_config_url(moodle),
+            path: std.path.join(moodle_dir, "public_config.json"),
+        },
+        hemo.core.FixtureRoute {
             url: hemo.moodle.courses_url(moodle, user.id),
             path: std.path.join(moodle_dir, "courses.json"),
         },
@@ -151,6 +155,10 @@ priv fn execute(options: CliOptions) -> str needs { std.sys.Fs } fails { hemo.co
                 let data = hemo.scodoc.fetch_absences(scodoc, options.semester_id)?
                 format_envelope("scodoc", "absences", data, options.include_logs, options.compact)
             }
+            .MoodlePublicConfig => {
+                let data = hemo.moodle.get_public_config(moodle)?
+                format_envelope("moodle", "public-config", data, options.include_logs, options.compact)
+            }
             .MoodleSiteInfo => {
                 let data = hemo.moodle.get_site_info(moodle)?
                 format_envelope("moodle", "site-info", data, options.include_logs, options.compact)
@@ -200,11 +208,25 @@ priv fn format_envelope<T: std.Json>(
     hemo.core.CacheControl,
     hemo.core.LoggerControl,
 } {
+    format_envelope_with(service, command, .CliDemoComplete, data, include_logs, compact)
+}
+
+priv fn format_envelope_with<T: std.Json>(
+    service: str,
+    command: str,
+    status_key: hemo.core.MessageKey,
+    data: T,
+    include_logs: bool,
+    compact: bool,
+) -> str needs {
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} {
     let w = std.json.Writer.new()
     w.object { mut w =>
         w.field_str("locale", hemo.core.I18n.locale().code())
-        w.field_str("notice", hemo.core.I18n.translate(.CliExperimentalWarning))
-        w.field_str("status", hemo.core.I18n.translate(.CliDemoComplete))
+        w.field_str("status", hemo.core.I18n.translate(status_key))
         w.field_str("service", service)
         w.field_str("command", command)
         w.field("cache", hemo.core.CacheControl.stats())

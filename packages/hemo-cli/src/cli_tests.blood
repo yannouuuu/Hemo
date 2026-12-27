@@ -27,13 +27,13 @@ test "render_help localizes cleanly in EN and FR" {
     provide { hemo.core.I18n.Catalog(.En) } {
         let text = render_help()
         assert text.contains("Usage: hemo")
-        assert text.contains("moodle <site-info|courses|contents|assignments|files|announcements>")
-        assert text.contains("Experimental lab project")
+        assert text.contains("moodle <public-config|site-info|courses|contents|assignments|files|announcements>")
+        assert text.contains("--live")
     }
     provide { hemo.core.I18n.Catalog(.Fr) } {
         let text = render_help()
         assert text.contains("Utilisation : hemo")
-        assert text.contains("Projet expérimental")
+        assert text.contains("100 % Blood")
     }
 }
 
@@ -45,6 +45,7 @@ test "execute demo works fully offline against MemFs and produces valid JSON" {
         std.sys.write_text("/fx/scodoc/bulletin.json", r#"{"formsemestre_id":"S3","semestre_titre":"S3","etudiant":{"alias":"student-demo-01"},"note":{"value":"15.0","rang":1,"total":20},"ues":[]}"#)?
         std.sys.write_text("/fx/scodoc/absences.json", r#"{"formsemestre_id":"S3","absences":[]}"#)?
         std.sys.write_text("/fx/moodle/site_info.json", r#"{"userid":4201,"username":"student-demo-01","fullname":"Camille Exemple","sitename":"Demo","siteurl":"https://moodle.mock.local","lang":"fr","release":"4.5.2"}"#)?
+        std.sys.write_text("/fx/moodle/public_config.json", r#"[{"error":false,"data":{"wwwroot":"https://moodle.mock.local","sitename":"Demo","enablewebservices":1,"enablemobilewebservice":0,"lang":"fr","identityproviders":[]}}]"#)?
         std.sys.write_text("/fx/moodle/courses.json", r#"[{"id":101,"shortname":"R3.01","fullname":"Web","categoryname":"S3","progress":80,"visible":1}]"#)?
         std.sys.write_text("/fx/moodle/assignments.json", r#"{"courses":[{"id":101,"assignments":[]}]}"#)?
         std.sys.write_text("/fx/moodle/contents.json", r#"[]"#)?
