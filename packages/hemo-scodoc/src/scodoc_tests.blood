@@ -1,0 +1,135 @@
+/// Unit tests for `hemo-scodoc` normalization and effect-driven client calls.
+namespace hemo.scodoc
+
+priv fn sample_config() -> Config {
+    Config { base_url: "https://scodoc.example.test", cache_ttl_ms: 60_000 }
+}
+
+priv fn sample_auth() -> hemo.core.AuthTable {
+    hemo.core.AuthTable.new().with_session(hemo.core.AuthSession {
+        service_id: "scodoc",
+        kind: .CasTicket,
+        token: "ST-scodoc-demo",
+        expires_at_ms: 900_000,
+    })
+}
+
+test "parse_bulletin normalizes UEs, resources, SAEs, ranks, and missing grades" {
+    let raw = """
+    {
+      "formsemestre_id": "S3",
+      "semestre_titre": "BUT Info S3",
+      "etudiant": { "alias": "student-demo-01" },
+      "note": { "value": "15.10", "rang": 5, "total": 60 },
+      "ues": [
+        {
+          "code": "UE3.1",
+          "titre": "Réaliser",
+          "ects": 10.0,
+          "moyenne": "15.50",
+          "rang": { "value": 4, "total": 60 },
+          "ressources": [
+            {
+              "code": "R3.01",
+              "titre": "Web",
+              "moyenne": "16.00",
+              "evaluations": [
+                {
+                  "id": "e1",
+                  "description": "TP1",
+                  "note": "16.00",
+                  "note_max": 20.0,
+                  "poids": 1.0,
+                  "moyenne_promo": "13.00",
+                  "date": "2025-10-10"
+                },
+                {
+                  "id": "e2",
+                  "description": "Oral",
+                  "note": "~",
+                  "note_max": 20.0,
+                  "poids": 0.5,
+                  "moyenne_promo": null,
+                  "date": "2025-11-12"
+                }
+              ]
+            }
+          ],
+          "saes": [
+            {
+              "code": "SAE3.01",
+              "titre": "Application modulaire",
+              "moyenne": "15.00",
+              "evaluations": []
+            }
+          ]
+        }
+      ]
+    }
+    """
+
+    let bulletin = parse_bulletin(raw)?
+    assert bulletin.semester_id == "S3"
+    assert bulletin.student_alias == "student-demo-01"
+    assert bulletin.overall_average == .Some(15.1)
+    assert bulletin.rank == .Some(Rank { position: 5, total: 60 })
+    assert bulletin.units.len() == 1
+    assert bulletin.units[0].modules.len() == 2
+    assert bulletin.units[0].modules[0].kind == .Resource
+    assert bulletin.units[0].modules[0].evaluations[0].score == .Some(16.0)
+    assert bulletin.units[0].modules[0].evaluations[1].score is .None
+    assert bulletin.units[0].modules[1].kind == .Sae
+}
+
+test "parse_absences aggregates total and unjustified minutes" {
+    let raw = """
+    {
+      "formsemestre_id": "S3",
+      "absences": [
+        { "id": "a1", "date": "2025-10-01", "debut": "08:00", "fin": "10:00", "duree_minutes": 120, "module": "R3.01", "statut": "justified" },
+        { "id": "a2", "date": "2025-10-02", "debut": "14:00", "fin": "15:30", "duree_minutes": 90, "module": "R3.02", "statut": "unjustified" },
+        { "id": "a3", "date": "2025-10-03", "debut": "10:00", "fin": "10:15", "duree_minutes": 15, "module": "SAE3.01", "statut": "delayed" }
+      ]
+    }
+    """
+
+    let report = parse_absences(raw)?
+    assert report.total_minutes == 225
+    assert report.unjustified_minutes == 90
+    assert report.items.len() == 3
+    assert report.items[0].status == .Justified
+    assert report.items[1].status == .Unjustified
+    assert report.items[2].status == .Delayed
+}
+
+test "client caches semesters and retries transient 503 via mock effects" {
+    let config = sample_config()
+    let replies: Vec<hemo.core.MockReply> = [
+        .Respond(hemo.core.HttpResponse.with_status(503, "busy")),
+        .Respond(hemo.core.HttpResponse.ok(r#"{"semesters":[{"formsemestre_id":"S3","titre":"Semestre 3","annee_scolaire":"2025-2026","moyenne":"14.5","rang":{"value":7,"total":70}}]}"#)),
+    ]
+    let table = hemo.core.MockHttpTable.new().with_sequence(semesters_url(config), move replies)
+    let auth = sample_auth()
+
+    provide {
+        hemo.core.Http.Mock(move table),
+        hemo.core.Auth.Memory(move auth),
+        hemo.core.Clock.Fixed(1_000),
+        hemo.core.Cache.Memory(),
+        hemo.core.Retry.Immediate(hemo.core.RetryPolicy {}),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.En),
+    } {
+        let first = list_semesters(config)?
+        assert first.len() == 1
+        assert first[0].id == "S3"
+        assert first[0].average == .Some(14.5)
+        assert hemo.core.HttpControl.request_count() == 2
+        assert hemo.core.RetryControl.stats().waits == 1
+
+        let second = list_semesters(config)?
+        assert second.len() == 1
+        assert hemo.core.HttpControl.request_count() == 2
+        assert hemo.core.CacheControl.stats().hits == 1
+    }
+}

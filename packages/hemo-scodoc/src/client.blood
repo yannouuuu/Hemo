@@ -1,0 +1,98 @@
+/// Effect-driven Scodoc_Notes client operations.
+/// Every network, auth, caching, retry, time, and logging concern flows
+/// exclusively through `hemo.core` algebraic effects.
+namespace hemo.scodoc
+
+/// Builds the canonical Scodoc_Notes endpoint URL for listing semesters.
+pub fn semesters_url(config: Config) -> str {
+    "${config.base_url}/api/semesters"
+}
+
+/// Builds the canonical Scodoc_Notes endpoint URL for a semester bulletin.
+pub fn bulletin_url(config: Config, semester_id: str) -> str {
+    "${config.base_url}/api/semesters/${semester_id}/bulletin"
+}
+
+/// Builds the canonical Scodoc_Notes endpoint URL for a semester absence report.
+pub fn absences_url(config: Config, semester_id: str) -> str {
+    "${config.base_url}/api/semesters/${semester_id}/absences"
+}
+
+/// Fetches and normalizes all semesters available to the current session.
+pub fn list_semesters(
+    config: Config,
+) -> Vec<SemesterSummary> needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = semesters_url(config)
+    hemo.core.log_info(.LogServiceFetch, url)
+    let raw = hemo.core.fetch_authenticated_cached(
+        config.service_id,
+        "scodoc:semesters",
+        url,
+        config.cache_ttl_ms,
+    )?
+    let parsed = parse_semesters(raw)?
+    hemo.core.log_info(.LogServiceParsed, "scodoc:semesters")
+    parsed
+}
+
+/// Fetches and normalizes the grade bulletin for `semester_id`.
+pub fn fetch_bulletin(
+    config: Config,
+    semester_id: str,
+) -> Bulletin needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = bulletin_url(config, semester_id)
+    let key = "scodoc:bulletin:${semester_id}"
+    hemo.core.log_info(.LogServiceFetch, url)
+    let raw = hemo.core.fetch_authenticated_cached(
+        config.service_id,
+        key,
+        url,
+        config.cache_ttl_ms,
+    )?
+    let parsed = parse_bulletin(raw)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    parsed
+}
+
+/// Fetches and normalizes the absence report for `semester_id`.
+pub fn fetch_absences(
+    config: Config,
+    semester_id: str,
+) -> AbsenceReport needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = absences_url(config, semester_id)
+    let key = "scodoc:absences:${semester_id}"
+    hemo.core.log_info(.LogServiceFetch, url)
+    let raw = hemo.core.fetch_authenticated_cached(
+        config.service_id,
+        key,
+        url,
+        config.cache_ttl_ms,
+    )?
+    let parsed = parse_absences(raw)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    parsed
+}

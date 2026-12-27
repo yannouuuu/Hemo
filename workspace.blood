@@ -1,5 +1,6 @@
 Workspace {
     members: [
         "packages/hemo-core",
+        "packages/hemo-scodoc",
     ]
 }

@@ -1,0 +1,109 @@
+/// Normalized strict domain types for Scodoc_Notes (semesters, UEs, resources,
+/// SAÉs, grades, ranks, and absences). Keeps upstream French/legacy wire quirks
+/// isolated in `parse.blood`.
+namespace hemo.scodoc
+
+/// Distinguishes BUT Resources (`R*`) from SAÉs (`SAE*`) inside a teaching unit.
+@derive(Copy, Eq, Show, std.Json)
+pub enum ModuleKind {
+    Resource
+    Sae
+}
+
+/// Attendance classification for a single absence record.
+@derive(Copy, Eq, Show, std.Json)
+pub enum AbsenceStatus {
+    Justified
+    Unjustified
+    Delayed
+}
+
+/// Student rank within a cohort (1-based `position` out of `total`).
+@derive(Copy, Eq, Show, std.Json)
+pub struct Rank {
+    pub position: u32
+    pub total: u32
+}
+
+/// Single graded or pending evaluation attached to a Resource or SAÉ.
+@derive(Eq, Show, std.Json)
+pub struct Evaluation {
+    pub id: str
+    pub title: str
+    pub score: Option<f64>
+    pub max_score: f64
+    pub weight: f64
+    pub cohort_average: Option<f64>
+    pub date_iso: str
+}
+
+/// Normalized Resource or SAÉ belonging to a Teaching Unit (UE).
+@derive(Eq, Show, std.Json)
+pub struct ModuleSummary {
+    pub code: str
+    pub title: str
+    pub kind: ModuleKind
+    pub average: Option<f64>
+    pub evaluations: Vec<Evaluation>
+}
+
+/// Normalized Teaching Unit (Unité d'Enseignement / UE) in a semester bulletin.
+@derive(Eq, Show, std.Json)
+pub struct TeachingUnit {
+    pub code: str
+    pub title: str
+    pub ects: f64
+    pub average: Option<f64>
+    pub rank: Option<Rank>
+    pub modules: Vec<ModuleSummary>
+}
+
+/// Overview entry returned when listing available semesters.
+@derive(Eq, Show, std.Json)
+pub struct SemesterSummary {
+    pub id: str
+    pub label: str
+    pub academic_year: str
+    pub average: Option<f64>
+    pub rank: Option<Rank>
+}
+
+/// Complete normalized grade report (relevé de notes) for one semester.
+@derive(Eq, Show, std.Json)
+pub struct Bulletin {
+    pub semester_id: str
+    pub semester_label: str
+    pub student_alias: str
+    pub overall_average: Option<f64>
+    pub rank: Option<Rank>
+    pub units: Vec<TeachingUnit>
+}
+
+/// Single normalized absence or delay entry.
+@derive(Eq, Show, std.Json)
+pub struct Absence {
+    pub id: str
+    pub date_iso: str
+    pub start_time: str
+    pub end_time: str
+    pub duration_minutes: u32
+    pub module_code: str
+    pub status: AbsenceStatus
+}
+
+/// Aggregated absence summary for a semester.
+@derive(Eq, Show, std.Json)
+pub struct AbsenceReport {
+    pub semester_id: str
+    pub total_minutes: u32
+    pub unjustified_minutes: u32
+    pub items: Vec<Absence>
+}
+
+/// Long-lived Scodoc_Notes endpoint and caching configuration.
+@derive(Eq, Show)
+pub struct Config {
+    pub base_url: str
+    pub service_id: str = "scodoc"
+    pub cache_ttl_ms: u64 = 300_000
+}
