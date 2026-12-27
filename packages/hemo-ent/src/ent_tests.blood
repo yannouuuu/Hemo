@@ -1,0 +1,242 @@
+/// Unit and mock-handler tests for `hemo-ent`, covering public discovery,
+/// dashboard parsing, apps catalog, news, Moodle shortcuts, Todo List JSON
+/// CRUD, bookmarks, thematic spaces, preferences, CSRF tokens, and retries.
+namespace hemo.ent
+
+priv fn sample_config() -> Config {
+    Config { base_url: "https://ent.example.test", cache_ttl_ms: 60_000 }
+}
+
+priv fn sample_auth() -> hemo.core.AuthTable {
+    hemo.core.AuthTable.new().with_session(hemo.core.AuthSession {
+        service_id: "ent",
+        kind: .CookieJar,
+        token: "PHPSESSID=synthetic-ent-session",
+        expires_at_ms: 900_000,
+    })
+}
+
+priv fn sample_public_html() -> str {
+    """
+    <html>
+      <head><title>ENT - Demo University</title></head>
+      <body>
+        <div class="ent-wrapper--nologin">
+          <a href="/?tx_ul2fecas_pi1%5Bcmd%5D=CASLOG" class="ulk-c-button-connexion">Connexion</a>
+          <ul class="applist applist--anonyme">
+            <li class="app applist--anonyme__item">
+              <a href="https://account.example.test"><img src="/icons/account.svg" alt=""><h3 class="applist--anonyme__item__link__title">Activate account</h3></a>
+              <div class="applist--anonyme__item__modal__body">Self-service account setup.</div>
+            </li>
+          </ul>
+        </div>
+      </body>
+    </html>
+    """
+}
+
+priv fn sample_dashboard_html() -> str {
+    """
+    <html>
+      <body>
+        <button id="dropdownConnexion"><strong>Camille Exemple</strong></button>
+        <a href="/?logintype=logout&amp;tx_ul2fecas_pi1%5Bcmd%5D=CASOFF">Logout</a>
+        <div class="dashboard" data-reorder-token="csrf-reorder-42" data-reorder-url="/?tx_udashboard_content%5Baction%5D=reorder&amp;tx_udashboard_content%5Bcontroller%5D=Dashcontent">
+          <div id="dashcontent-10" data-id="10" class="box dashboard__box" data-label="Favorite Apps">
+            <li id="appbox-48" class="appfavorite__list__item appbox appfavorite__list__item--cat24" data-id="48">
+              <a href="https://mail.example.test"><img src="/img/mail.svg"><span class="appfavorite__list__item__link__title">Webmail</span></a>
+              <button id="app-48" data-appid="48" class="favorite removefav"></button>
+            </li>
+          </div>
+          <div id="dashcontent-11" data-id="11" class="box dashboard__box" data-label="Campus News">
+            <li class="ent-listnews--dashboard__list__item">
+              <a href="/etu/actu/exams" title="Exam Schedule">
+                <div class="ent-listnews--dashboard__list__item__link__categorypicto">F</div>
+                <span class="u-order-1">Exam Schedule</span>
+                <span class="u-order-0">Formation</span>
+              </a>
+            </li>
+          </div>
+          <div id="dashcontent-12" data-id="12" class="box dashboard__box" data-label="Moodle Courses">
+            <li class="umoodle__list__item" data-url="https://moodle.example.test/course/view.php?id=8744" data-fullname="SYSTEMS &amp; NETWORKS">
+              <a href="https://moodle.example.test/course/view.php?id=8744">SYSTEMS &amp; NETWORKS</a>
+            </li>
+          </div>
+          <div id="dashcontent-13" data-id="13" class="box dashboard__box" data-label="Todo List">
+            <div class="todo-list-tasks">
+              <div class="todo-list-task" data-task="71" data-color="blue" data-reminder="1766000000">
+                <input type="checkbox" name="done">
+                <label class="task-name">Prepare lab report</label>
+              </div>
+              <div class="todo-list-task done" data-task="72" data-color="green" data-reminder="">
+                <input type="checkbox" name="done" checked>
+                <label class="task-name">Submit enrollment</label>
+              </div>
+            </div>
+            <div class="d_none todo-list-task-tpl">
+              <div class="todo-list-task" data-task="" data-color="" data-reminder="">
+                <label class="task-name"></label>
+              </div>
+            </div>
+          </div>
+          <div id="dashcontent-14" data-id="14" class="box dashboard__box" data-label="Bookmarks">
+            <li class="ent-seum__list__item" data-suid="301" data-pageid="88">
+              <a href="/etu/scolarite">Academic Office</a>
+            </li>
+          </div>
+        </div>
+      </body>
+    </html>
+    """
+}
+
+test "request builders encode TYPO3 plugin endpoints and form bodies cleanly" {
+    let cfg = Config { base_url: "https://ent.example.edu/" }
+    assert login_url(cfg) == "https://ent.example.edu/?tx_ul2fecas_pi1%5Bcmd%5D=CASLOG"
+    assert favorite_add_url(cfg, "48").contains("tx_umyapps_allapp%5Baction%5D=add")
+    assert favorite_reorder_url(cfg, ["48", "106"]).contains("applist%5D=48%2C106")
+    assert moodle_cache_refresh_url(cfg).contains("removeCache")
+    assert todo_action_url(cfg, "task").contains("tx_todolist_todolist%5Baction%5D=task")
+    assert todo_done_body("71", true) == "task=71&done=1"
+    assert todo_sort_body(["72", "71"]) == "sort%5B0%5D=72&sort%5B1%5D=71"
+    assert bookmark_create_url(cfg, "88", "0", "My Page").contains("My%20Page")
+    assert space_subscribe_url(cfg, "2706").contains("uid%5D=2706")
+
+    let cols: Vec<Vec<str>> = [["10", "11"], ["12"]]
+    let reorder = dashboard_reorder_body(cols, "12")
+    assert reorder == "tx_udashboard_content%5Bcolumns%5D%5B0%5D=10%2C11&tx_udashboard_content%5Bcolumns%5D%5B1%5D=12&tx_udashboard_content%5Bmoved%5D=12"
+}
+
+test "parse_portal_info and parse_dashboard normalize public and authenticated HTML" {
+    let info = parse_portal_info("https://ent.example.test", sample_public_html())
+    assert info.title == "ENT - Demo University"
+    assert info.login_url == "https://ent.example.test/?tx_ul2fecas_pi1%5Bcmd%5D=CASLOG"
+    assert info.public_apps.len() == 1
+    assert info.public_apps[0].title == "Activate account"
+
+    let nologin_err = try {
+        let _ = parse_dashboard("https://ent.example.test", sample_public_html())?
+        false
+    } catch {
+        hemo.core.Error { kind: .AuthRequired, .. } => true
+        hemo.core.Error { .. } => false
+    }
+    assert nologin_err
+
+    let dash = parse_dashboard("https://ent.example.test", sample_dashboard_html())?
+    assert dash.profile.authenticated
+    assert dash.profile.display_name == "Camille Exemple"
+    assert dash.widgets.len() == 5
+    assert dash.favorite_apps.len() == 1
+    assert dash.favorite_apps[0].id == "48"
+    assert dash.favorite_apps[0].category_id == "24"
+    assert dash.news.len() == 1
+    assert dash.news[0].url == "https://ent.example.test/etu/actu/exams"
+    assert dash.moodle_courses.len() == 1
+    assert dash.moodle_courses[0].course_id == .Some(8744)
+    assert dash.moodle_courses[0].title == "SYSTEMS & NETWORKS"
+    assert dash.tasks.len() == 2
+    assert !dash.tasks[0].done
+    assert dash.tasks[0].reminder_timestamp == .Some(1766000000)
+    assert dash.tasks[1].done
+    assert dash.bookmarks.len() == 1
+    assert dash.bookmarks[0].id == "301"
+    assert dash.reorder_token == "csrf-reorder-42"
+}
+
+test "parse_apps_catalog, parse_spaces_page, and parse_preferences_page extract structured data" {
+    let apps_html = """
+    <ul class="applist__menu">
+      <li class="applist__menu__item"><a href="#cat-21">Assistance</a></li>
+    </ul>
+    <li class="catapp-21 applist__item__list__item app">
+      <a href="https://help.example.test"><img src="/img/help.svg"></a>
+      <a class="applist__item__list__item__text__header__title" href="https://help.example.test">IT Helpdesk</a>
+      <button class="application-328 favorite remove" id="app-328" data-appid="328"></button>
+      <div class="applist__item__list__item__text__descr">Campus IT support portal.</div>
+      <div class="applist__item__list__item__text__fichelink"><a href="/applications/help">details</a></div>
+    </li>
+    """
+    let catalog = parse_apps_catalog("https://ent.example.test", apps_html)?
+    assert catalog.categories.len() == 1
+    assert catalog.apps.len() == 1
+    assert catalog.apps[0].id == "328"
+    assert catalog.apps[0].category_name == "Assistance"
+    assert catalog.apps[0].is_favorite
+    assert catalog.apps[0].fiche_url == "https://ent.example.test/applications/help"
+
+    let spaces_html = """
+    <div data-udashboard-token="tok-spaces-99">
+      <li id="dashspace-2706" data-space="2706" class="ulk-c-listThemes__item">
+        <div class="ulk-c-listThemes__item__icon"><img src="/icons/bu.svg"></div>
+        <a class="ulk-c-listThemes__item__link" href="/espaces/bu">
+          <span class="ulk-c-listThemes__item__link__title">Library Essentials</span>
+        </a>
+        <div id="dashspacebutton-2706" class="myspacetoadd"><button class="addspace" data-addlink="2706">Subscribe</button></div>
+      </li>
+    </div>
+    """
+    let spaces = parse_spaces_page("https://ent.example.test", spaces_html)?
+    assert spaces.csrf_token == "tok-spaces-99"
+    assert spaces.spaces.len() == 1
+    assert spaces.spaces[0].id == "2706"
+    assert !spaces.spaces[0].subscribed
+
+    let prefs_html = """
+    <div data-udashboard-token="tok-prefs-77">
+      <li id="dbitem-14426" data-uid="14426">
+        <span class="dbprefs__item__order">1</span>
+        <span class="dbprefs__item__name">Favorite Apps</span>
+        <select><option value="1">Col 1</option><option value="2" selected>Col 2</option></select>
+      </li>
+    </div>
+    """
+    let prefs = parse_preferences_page(prefs_html)?
+    assert prefs.csrf_token == "tok-prefs-77"
+    assert prefs.widgets.len() == 1
+    assert prefs.widgets[0].column == 2
+    assert prefs.widgets[0].position == 1
+}
+
+test "client drives Todo JSON CRUD, CSRF space subscription, caching, and 503 retry" {
+    let cfg = sample_config()
+    let dash_replies: Vec<hemo.core.MockReply> = [
+        .Respond(hemo.core.HttpResponse.with_status(503, "busy")),
+        .Respond(hemo.core.HttpResponse.ok(sample_dashboard_html())),
+    ]
+    let todo_reply = r#"{"isValid":true,"action":"add","model":{"task":99,"name":"Ship Hemo ENT","color":"blue","reminder_date":1767000000}}"#
+    let table = hemo.core.MockHttpTable.new()
+        .with_sequence(home_url(cfg), move dash_replies)
+        .with_ok(todo_action_url(cfg, "task"), todo_reply)
+        .with_ok(space_subscribe_url(cfg, "2706"), "ok")
+    let auth = sample_auth()
+
+    provide {
+        hemo.core.Http.Mock(move table),
+        hemo.core.Auth.Memory(move auth),
+        hemo.core.Clock.Fixed(1_000),
+        hemo.core.Cache.Memory(),
+        hemo.core.Retry.Immediate(hemo.core.RetryPolicy {}),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.En),
+    } {
+        let first = get_dashboard(cfg)?
+        assert first.widgets.len() == 5
+        assert hemo.core.RetryControl.stats().waits == 1
+
+        let second = get_dashboard(cfg)?
+        assert second.profile.display_name == "Camille Exemple"
+        assert hemo.core.CacheControl.stats().hits == 1
+
+        let created = save_task(cfg, TodoTaskInput { name: "Ship Hemo ENT", color: "blue" })?
+        assert created.valid
+        assert created.action == "add"
+        assert created.task is .Some(t) && t.id == "99"
+
+        subscribe_space(cfg, "2706", "tok-spaces-99")?
+        let reqs = hemo.core.HttpControl.requests()
+        let last_req = reqs[reqs.len() - 1]
+        assert last_req.method == .Post
+        assert last_req.headers.contains(hemo.core.Header { name: "X-TYPO3-RequestToken", value: "tok-spaces-99" })
+    }
+}
