@@ -48,7 +48,7 @@ pub struct ProviderCapabilities {
 }
 
 /// Optional per-instance path overrides (empty string keeps the provider default).
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct EndpointPaths {
     pub login: str = ""
     pub logout: str = ""
