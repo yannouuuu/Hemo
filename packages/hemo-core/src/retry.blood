@@ -24,21 +24,7 @@ pub fn send_with_retry(
     let max_attempts = if policy.max_attempts == 0 { 1u32 } else { policy.max_attempts }
 
     loop (attempt: u32 = 1) {
-        log_info(.LogHttpRequest, request.url)
-        let outcome: Result<HttpResponse, Error> = try {
-            let response = Http.send(request)?
-            if response.is_ok() {
-                .Ok(response)
-            } else if response.status == 401 {
-                .Err(Error.auth_expired(request.url))
-            } else {
-                .Err(Error.http_status(response.status, request.url))
-            }
-        } catch {
-            err => .Err(err)
-        }
-
-        match outcome {
+        match try_send_once(request) {
             .Ok(response) => break response
             .Err(err) => {
                 if attempt < max_attempts && err.is_retryable() {
@@ -62,19 +48,55 @@ pub fn fetch_authenticated_cached(
     url: str,
     ttl_ms: u64,
 ) -> str needs { Http, Auth, Cache, Retry, Clock, Logger, I18n } fails { Error } {
+    if read_fresh_cache(cache_key) is .Some(cached) {
+        return cached
+    }
+    let body = fetch_with_auth_refresh(service_id, url)?
+    Cache.put(cache_key, body, ttl_ms)
+    log_info(.LogCacheStore, cache_key)
+    body
+}
+
+priv fn try_send_once(
+    request: HttpRequest,
+) -> Result<HttpResponse, Error> needs { Http, Logger, Clock, I18n } {
+    log_info(.LogHttpRequest, request.url)
+    try {
+        let response = Http.send(request)?
+        if response.is_ok() {
+            .Ok(response)
+        } else if response.status == 401 {
+            .Err(Error.auth_expired(request.url))
+        } else {
+            .Err(Error.http_status(response.status, request.url))
+        }
+    } catch {
+        err => .Err(err)
+    }
+}
+
+priv fn read_fresh_cache(
+    cache_key: str,
+) -> Option<str> needs { Cache, Clock, Logger, I18n } {
     let now = Clock.now_ms()
     if Cache.get(cache_key) is .Some(entry) {
         if !entry.is_expired(now) {
             log_info(.LogCacheHit, cache_key)
-            return entry.value
+            return .Some(entry.value)
         }
         Cache.remove(cache_key)
     }
     log_info(.LogCacheMiss, cache_key)
+    .None
+}
 
+priv fn fetch_with_auth_refresh(
+    service_id: str,
+    url: str,
+) -> str needs { Http, Auth, Retry, Clock, Logger, I18n } fails { Error } {
     let session = ensure_valid_session(service_id)?
     let request = attach_session(HttpRequest.get(url), session)
-    let body = try {
+    try {
         send_with_retry(request)?.body
     } catch {
         Error { kind: .AuthExpired, .. } => {
@@ -86,13 +108,8 @@ pub fn fetch_authenticated_cached(
         }
         err => fail err
     }
-
-    Cache.put(cache_key, body, ttl_ms)
-    log_info(.LogCacheStore, cache_key)
-    body
 }
 
-/// Attaches the session token using the header convention for its `AuthKind`.
 priv fn attach_session(move request: HttpRequest, session: AuthSession) -> HttpRequest {
     match session.kind {
         .BearerToken => request.with_header("Authorization", "Bearer ${session.token}")

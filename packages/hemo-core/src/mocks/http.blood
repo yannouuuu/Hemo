@@ -1,0 +1,111 @@
+/// Deterministic offline `Http` mock layer backed by a scripted `MockHttpTable`.
+namespace hemo.core
+
+/// Single scripted reply in `MockHttpTable`.
+@derive(Eq, Show)
+pub enum MockReply {
+    Respond { response: HttpResponse }
+    Fail { error: Error }
+}
+
+/// URL-to-reply routing table for `Http.Mock`.
+/// Each URL holds a queue of replies; once the final reply is reached it keeps
+/// returning that last reply so steady routes work across repeated calls.
+pub struct MockHttpTable {
+    priv routes: Map<str, Vec<MockReply>>
+}
+
+/// Creates an empty `MockHttpTable`.
+pub fn MockHttpTable.new() -> MockHttpTable {
+    MockHttpTable { routes: Map.new() }
+}
+
+/// Registers a steady `200 OK` route returning `body`.
+pub fn MockHttpTable.with_ok(move table: MockHttpTable, url: str, body: str) -> MockHttpTable {
+    table.with_response(url, HttpResponse.ok(body))
+}
+
+/// Registers a steady response for `url`.
+pub fn MockHttpTable.with_response(
+    move table: MockHttpTable,
+    url: str,
+    move response: HttpResponse,
+) -> MockHttpTable {
+    table.routes.insert(url.clone(), [.Respond(move response)])
+    table
+}
+
+/// Registers a scripted sequence of replies for `url` (e.g., transient 503 then 200).
+pub fn MockHttpTable.with_sequence(
+    move table: MockHttpTable,
+    url: str,
+    move replies: Vec<MockReply>,
+) -> MockHttpTable {
+    table.routes.insert(url.clone(), move replies)
+    table
+}
+
+/// Merges all routes from `other` into `table` (later routes overwrite earlier ones).
+pub fn MockHttpTable.merge(move table: MockHttpTable, move other: MockHttpTable) -> MockHttpTable {
+    other.routes.for_each { url, replies =>
+        table.routes.insert(url.clone(), replies.clone())
+    }
+    table
+}
+
+/// Control surface for inspecting requests handled by `Http.Mock`.
+pub service HttpControl {
+    fn requests() -> Vec<HttpRequest>
+    fn request_count() -> u64
+}
+
+priv struct HttpMockState {
+    routes: Map<str, Vec<MockReply>>
+    cursors: Map<str, u64>
+    recorded: Vec<HttpRequest>
+}
+
+priv fn make_http_state(move table: MockHttpTable) -> Shared<Mutex<HttpMockState>> {
+    Shared.new_mutex(HttpMockState {
+        routes: table.routes,
+        cursors: Map.new(),
+        recorded: [],
+    })
+}
+
+priv fn dispatch_mock_reply(
+    mut s: HttpMockState,
+    request: HttpRequest,
+) -> HttpResponse fails { Error } {
+    s.recorded.push(request.clone())
+    let .Some(replies) = s.routes.get_cloned(request.url) else {
+        return HttpResponse.with_status(404, "mock route not found: ${request.url}")
+    }
+    if replies.is_empty() {
+        return HttpResponse.with_status(404, "empty mock route: ${request.url}")
+    }
+    let idx = s.cursors.get_cloned(request.url) ?? 0
+    let chosen = if idx < replies.len() { idx } else { replies.len() - 1 }
+    s.cursors.insert(request.url.clone(), idx + 1)
+    match replies[chosen] {
+        .Respond(response) => response.clone()
+        .Fail(err) => fail err.clone()
+    }
+}
+
+/// Deterministic offline `Http` layer backed by a `MockHttpTable`.
+pub layer Http.Mock(move table: MockHttpTable): Http, HttpControl {
+    let state: Shared<Mutex<HttpMockState>> = make_http_state(move table)
+
+    fn send(request: HttpRequest) -> HttpResponse fails { Error } {
+        state.with_mutex { s => dispatch_mock_reply(mut s, request)? }
+    }
+
+    fn requests() -> Vec<HttpRequest> {
+        state.with_mutex { s => s.recorded.clone() }
+    }
+
+    fn request_count() -> u64 {
+        state.with_mutex { s => s.recorded.len() }
+    }
+}
