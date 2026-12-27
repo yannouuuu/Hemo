@@ -1,0 +1,368 @@
+/// Pure HTML & JSON parsers for the ENT landing page (`PortalInfo`), the
+/// authenticated dashboard (`Dashboard`), and `tx_todolist_todolist` JSON
+/// CRUD responses (`TodoActionResult`). Zero ambient I/O.
+namespace hemo.ent
+
+/// Extracts public portal metadata, CAS login URL, and anonymous quick-links
+/// from the unauthenticated ENT landing page (`GET /`).
+pub fn parse_portal_info(base_url: str, html: str) -> PortalInfo {
+    let title = extract_tag_inner(html, "title", 0)
+        .map { move raw => strip_html_tags(raw) }
+        .unwrap_or("")
+    let login_href = find_login_href(html) ?? "/?tx_ul2fecas_pi1%5Bcmd%5D=CASLOG"
+    let login_url = resolve_portal_url(base_url, login_href)
+    let public_apps = parse_anonymous_apps(base_url, html)
+    PortalInfo { title, login_url, public_apps }
+}
+
+/// Parses the authenticated ENT home dashboard (`GET /`).
+/// Fails with `ErrorKind.AuthRequired` when the portal returns the unauthenticated
+/// landing wrapper (`ent-wrapper--nologin`).
+pub fn parse_dashboard(base_url: str, html: str) -> Dashboard fails { hemo.core.Error } {
+    ensure_authenticated_html(html)?
+    let reorder_token = extract_attr(html, "data-reorder-token")
+        ?? (extract_attr(html, "data-udashboard-token") ?? "")
+    let raw_reorder = extract_attr(html, "data-reorder-url") ?? ""
+    let reorder_url = if raw_reorder.is_empty() {
+        ""
+    } else {
+        resolve_portal_url(base_url, raw_reorder)
+    }
+
+    Dashboard {
+        profile: parse_user_profile(html),
+        widgets: parse_dashboard_widgets(html),
+        favorite_apps: parse_favorite_apps(base_url, html),
+        news: parse_dashboard_news(base_url, html),
+        moodle_courses: parse_moodle_course_items(base_url, html),
+        tasks: parse_todo_tasks(html),
+        bookmarks: parse_bookmarks(base_url, html),
+        reorder_token,
+        reorder_url,
+    }
+}
+
+/// Extracts only the Todo List items from a dashboard HTML snapshot.
+pub fn parse_todo_tasks(html: str) -> Vec<TodoTask> {
+    let elems = collect_elements_by_marker(html, "div", "data-task=\"")
+    let out: Vec<TodoTask> = []
+    for elem in elems {
+        if parse_single_todo_task(elem) is .Some(task) {
+            out.push(task)
+        }
+    }
+    out
+}
+
+/// Extracts personal portal bookmarks (`tx_seum_mysignet`) from dashboard HTML.
+pub fn parse_bookmarks(base_url: str, html: str) -> Vec<Bookmark> {
+    let elems = collect_elements_by_marker(html, "li", "ent-seum__list__item")
+    let out: Vec<Bookmark> = []
+    for elem in elems {
+        let id = extract_attr(elem, "data-suid") ?? ""
+        let page_id = extract_attr(elem, "data-pageid") ?? ""
+        let href = extract_attr(elem, "href") ?? ""
+        let title = extract_anchor_text(elem)
+        if !title.is_empty() || !href.is_empty() {
+            out.push(Bookmark {
+                id,
+                page_id,
+                title,
+                url: resolve_portal_url(base_url, href),
+            })
+        }
+    }
+    out
+}
+
+/// Parses the JSON response returned by `tx_todolist_todolist` CRUD actions
+/// (`{"isValid":true,"action":"add","model":{"task":...,"name":...}}`).
+pub fn parse_todo_action_result(raw_json: str) -> TodoActionResult fails { hemo.core.Error } {
+    if raw_json.trim().starts_with("<") {
+        fail hemo.core.Error.auth_required("ENT returned HTML instead of Todo JSON")
+    }
+    let doc = try {
+        std.json.Doc.parse(raw_json)?
+    } catch {
+        std.json.Bad { .. } => fail hemo.core.Error.parse("invalid ENT Todo JSON payload")
+    }
+    let root = doc.root()
+    if !root.is_object() {
+        fail hemo.core.Error.parse("expected JSON object from Todo endpoint")
+    }
+    let valid = json_bool_or(root, "isValid", false)
+    let action = json_str(root, "action") ?? ""
+    let task: Option<TodoTask> = match root.get("model") {
+        .Some(model) => parse_todo_model_node(model)
+        .None => .None
+    }
+    TodoActionResult { valid, action, task }
+}
+
+// ---------------------------------------------------------------------------
+// Internal dashboard & auth helpers
+// ---------------------------------------------------------------------------
+
+priv fn ensure_authenticated_html(html: str) fails { hemo.core.Error } {
+    if html.contains("ent-wrapper--nologin") || html.contains("name=\"execution\"") {
+        fail hemo.core.Error.auth_required("ENT session is not authenticated")
+    }
+}
+
+priv fn find_login_href(html: str) -> Option<str> {
+    let markers: Vec<str> = ["CASLOG", "ulk-c-button-connexion"]
+    for marker in markers {
+        if find_substr_from(html, marker, 0) is .Some(pos) {
+            if find_opening_tag_back(html, "a", pos) is .Some(open) {
+                let tag = opening_tag_slice(html, open)
+                if extract_attr(tag, "href") is .Some(href) && !href.is_empty() {
+                    return .Some(href)
+                }
+            }
+        }
+    }
+    .None
+}
+
+priv fn parse_user_profile(html: str) -> UserProfile {
+    let btn = collect_elements_by_marker(html, "button", "id=\"dropdownConnexion\"")
+    if !btn.is_empty() {
+        let name = extract_tag_inner(btn[0], "strong", 0)
+            .map { move raw => strip_html_tags(raw) }
+            .unwrap_or("")
+        if !name.is_empty() {
+            return UserProfile { display_name: name, authenticated: true }
+        }
+    }
+    let authenticated = html.contains("CASOFF") || html.contains("dashboard__box")
+    UserProfile { display_name: "", authenticated }
+}
+
+priv fn parse_dashboard_widgets(html: str) -> Vec<DashboardWidget> {
+    let out: Vec<DashboardWidget> = []
+    let cursor: u64 = 0
+    while cursor < html.len() {
+        let .Some(hit) = find_substr_from(html, "id=\"dashcontent-", cursor) else { break }
+        cursor = record_widget_at(html, hit, mut out)
+    }
+    out
+}
+
+priv fn record_widget_at(html: str, hit: u64, mut out: Vec<DashboardWidget>) -> u64 {
+    let .Some(open) = find_opening_tag_back(html, "div", hit) else {
+        return hit + 15
+    }
+    let tag = opening_tag_slice(html, open)
+    if extract_attr(tag, "data-id") is .Some(id) && extract_attr(tag, "data-label") is .Some(label) {
+        if !id.is_empty() && !label.is_empty() {
+            out.push(DashboardWidget { id, label })
+        }
+    }
+    open + tag.len()
+}
+
+priv fn parse_favorite_apps(base_url: str, html: str) -> Vec<AppEntry> {
+    let elems = collect_elements_by_marker(html, "li", "appfavorite__list__item")
+    let out: Vec<AppEntry> = []
+    for elem in elems {
+        let id = extract_attr(elem, "data-id") ?? (extract_attr(elem, "data-appid") ?? "")
+        let href = extract_attr(elem, "href") ?? ""
+        let icon = extract_img_src(base_url, elem)
+        let title = extract_text_by_marker(elem, "span", "appfavorite__list__item__link__title")
+        let cat_id = extract_cat_suffix(elem, "--cat")
+        if !title.is_empty() || !id.is_empty() {
+            out.push(AppEntry {
+                id,
+                title,
+                url: resolve_portal_url(base_url, href),
+                icon_url: icon,
+                description: "",
+                fiche_url: "",
+                category_id: cat_id,
+                category_name: "",
+                is_favorite: true,
+            })
+        }
+    }
+    out
+}
+
+priv fn parse_anonymous_apps(base_url: str, html: str) -> Vec<AppEntry> {
+    let elems = collect_elements_by_marker(html, "li", "applist--anonyme__item")
+    let out: Vec<AppEntry> = []
+    for elem in elems {
+        let href = extract_attr(elem, "href") ?? ""
+        let title = extract_text_by_marker(elem, "h3", "applist--anonyme__item__link__title")
+        let descr = extract_text_by_marker(elem, "div", "applist--anonyme__item__modal__body")
+        if !title.is_empty() {
+            out.push(AppEntry {
+                id: "",
+                title,
+                url: resolve_portal_url(base_url, href),
+                icon_url: extract_img_src(base_url, elem),
+                description: descr,
+                fiche_url: "",
+                category_id: "",
+                category_name: "",
+                is_favorite: false,
+            })
+        }
+    }
+    out
+}
+
+priv fn parse_dashboard_news(base_url: str, html: str) -> Vec<NewsItem> {
+    let elems = collect_elements_by_marker(html, "li", "ent-listnews--dashboard__list__item")
+    let out: Vec<NewsItem> = []
+    for elem in elems {
+        let href = extract_attr(elem, "href") ?? ""
+        let title = extract_text_by_marker(elem, "span", "u-order-1")
+        let fallback_title = extract_attr(elem, "title") ?? ""
+        let cat = extract_text_by_marker(elem, "span", "u-order-0")
+        let initial = extract_text_by_marker(elem, "div", "categorypicto")
+        let final_title = if !title.is_empty() { title } else { fallback_title }
+        if !final_title.is_empty() {
+            out.push(NewsItem {
+                title: final_title,
+                url: resolve_portal_url(base_url, href),
+                category: cat,
+                category_initial: initial,
+                image_url: extract_img_src(base_url, elem),
+                is_featured: false,
+            })
+        }
+    }
+    out
+}
+
+priv fn parse_moodle_course_items(base_url: str, html: str) -> Vec<MoodleCourseLink> {
+    let elems = collect_elements_by_marker(html, "li", "umoodle__list__item")
+    let out: Vec<MoodleCourseLink> = []
+    for elem in elems {
+        let raw_url = extract_attr(elem, "data-url") ?? (extract_attr(elem, "href") ?? "")
+        let url = resolve_portal_url(base_url, raw_url)
+        let title = extract_attr(elem, "data-fullname") ?? extract_anchor_text(elem)
+        if !title.is_empty() || !url.is_empty() {
+            out.push(MoodleCourseLink {
+                course_id: extract_query_u64(url, "id="),
+                title,
+                url,
+            })
+        }
+    }
+    out
+}
+
+priv fn parse_single_todo_task(elem: str) -> Option<TodoTask> {
+    let id = extract_attr(elem, "data-task") ?? ""
+    if id.is_empty() {
+        return .None
+    }
+    let color = extract_attr(elem, "data-color") ?? ""
+    let reminder_raw = extract_attr(elem, "data-reminder") ?? ""
+    let name = extract_text_by_marker(elem, "label", "task-name")
+    let done = elem.contains("todo-list-task done") || elem.contains("checked")
+    .Some(TodoTask {
+        id,
+        name,
+        done,
+        color,
+        reminder_timestamp: parse_u64_opt(reminder_raw),
+    })
+}
+
+priv fn parse_todo_model_node(model: std.json.DocNode) -> Option<TodoTask> {
+    if !model.is_object() {
+        return .None
+    }
+    let id = json_flex_str(model, "task") ?? ""
+    if id.is_empty() {
+        return .None
+    }
+    let name = json_str(model, "name") ?? ""
+    let color = json_str(model, "color") ?? ""
+    let rem: Option<u64> = match model.get("reminder_date") {
+        .Some(r) => r.as_u64()
+        .None => .None
+    }
+    .Some(TodoTask {
+        id,
+        name,
+        done: json_bool_or(model, "done", false),
+        color,
+        reminder_timestamp: rem,
+    })
+}
+
+priv fn extract_anchor_text(fragment: str) -> str {
+    extract_tag_inner(fragment, "a", 0)
+        .map { move inner => strip_html_tags(inner) }
+        .unwrap_or("")
+}
+
+priv fn extract_img_src(base_url: str, fragment: str) -> str {
+    let .Some(pos) = find_substr_from(fragment, "<img", 0) else { return "" }
+    let tag = opening_tag_slice(fragment, pos)
+    let .Some(src) = extract_attr(tag, "src") else { return "" }
+    resolve_portal_url(base_url, src)
+}
+
+priv fn extract_cat_suffix(fragment: str, prefix: str) -> str {
+    let .Some(pos) = find_substr_from(fragment, prefix, 0) else { return "" }
+    let start = pos + prefix.len()
+    let i = start
+    while i < fragment.len() {
+        let b = fragment.byte(i)
+        if b < '0' || b > '9' {
+            break
+        }
+        i += 1
+    }
+    if i <= start { return "" }
+    let digits: view str = fragment[start..i]
+    digits.to_owned()
+}
+
+priv fn extract_query_u64(url: str, key_eq: str) -> Option<u64> {
+    let .Some(pos) = find_substr_from(url, key_eq, 0) else { return .None }
+    let start = pos + key_eq.len()
+    let i = start
+    while i < url.len() {
+        let b = url.byte(i)
+        if b < '0' || b > '9' {
+            break
+        }
+        i += 1
+    }
+    if i <= start { return .None }
+    let digits: view str = url[start..i]
+    parse_u64_opt(digits.to_owned())
+}
+
+priv fn json_str(node: std.json.DocNode, key: str) -> Option<str> {
+    if node.get(key) is .Some(c) { c.as_str() } else { .None }
+}
+
+priv fn json_flex_str(node: std.json.DocNode, key: str) -> Option<str> {
+    let .Some(c) = node.get(key) else { return .None }
+    if c.as_str() is .Some(s) {
+        .Some(s)
+    } else if c.as_u64() is .Some(u) {
+        .Some("${u}")
+    } else if c.as_i64() is .Some(i) {
+        .Some("${i}")
+    } else {
+        .None
+    }
+}
+
+priv fn json_bool_or(node: std.json.DocNode, key: str, fallback: bool) -> bool {
+    let .Some(c) = node.get(key) else { return fallback }
+    if c.as_bool() is .Some(b) {
+        b
+    } else if c.as_u64() is .Some(n) {
+        n != 0
+    } else {
+        fallback
+    }
+}

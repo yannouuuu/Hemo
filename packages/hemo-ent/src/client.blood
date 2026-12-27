@@ -1,0 +1,612 @@
+/// Effect-driven TYPO3/CAS ENT client operations covering discovery, dashboard,
+/// apps & favorites, campus news, Moodle course shortcuts, Todo List CRUD,
+/// bookmarks CRUD, thematic space subscriptions, and dashboard layout actions.
+namespace hemo.ent
+
+// ---------------------------------------------------------------------------
+// Public discovery (no authentication required)
+// ---------------------------------------------------------------------------
+
+/// Probes the unauthenticated ENT landing page (`GET /`) to discover the
+/// portal title, dynamic CAS login URL, and public anonymous quick-links.
+pub fn discover_portal_info(
+    config: Config,
+) -> PortalInfo needs {
+    hemo.core.Http,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = home_url(config)
+    hemo.core.log_info(.LogServiceFetch, url)
+    let resp = hemo.core.send_with_retry(hemo.core.HttpRequest.get(url))?
+    let info = parse_portal_info(config.base_url, resp.body)
+    hemo.core.log_info(.LogServiceParsed, "ent:portal_info")
+    info
+}
+
+// ---------------------------------------------------------------------------
+// Authenticated read operations (cached via `hemo.core.Cache`)
+// ---------------------------------------------------------------------------
+
+/// Fetches the complete authenticated ENT dashboard (`GET /`).
+pub fn get_dashboard(
+    config: Config,
+) -> Dashboard needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = home_url(config)
+    let key = "ent:dashboard:${config.base_url}"
+    let html = fetch_page(config, key, url)?
+    let dashboard = parse_dashboard(config.base_url, html)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    dashboard
+}
+
+/// Fetches the full application catalog and categories (`/mes-applications`).
+pub fn get_apps(
+    config: Config,
+) -> AppCatalog needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = apps_url(config)
+    let key = "ent:apps:${config.base_url}"
+    let html = fetch_page(config, key, url)?
+    let catalog = parse_apps_catalog(config.base_url, html)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    catalog
+}
+
+/// Fetches campus news from `/etu/actualites`.
+pub fn get_news(
+    config: Config,
+) -> Vec<NewsItem> needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = news_url(config)
+    let key = "ent:news:${config.base_url}"
+    let html = fetch_page(config, key, url)?
+    let items = parse_news_page(config.base_url, html)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    items
+}
+
+/// Fetches Moodle course links exposed on `/mes-cours-moodle`.
+pub fn get_moodle_courses(
+    config: Config,
+) -> Vec<MoodleCourseLink> needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = moodle_courses_url(config)
+    let key = "ent:moodle_courses:${config.base_url}"
+    let html = fetch_page(config, key, url)?
+    let items = parse_moodle_courses_page(config.base_url, html)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    items
+}
+
+/// Lists personal Todo List tasks from the authenticated dashboard.
+pub fn list_tasks(
+    config: Config,
+) -> Vec<TodoTask> needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    get_dashboard(config)?.tasks
+}
+
+/// Lists personal portal bookmarks from the authenticated dashboard.
+pub fn list_bookmarks(
+    config: Config,
+) -> Vec<Bookmark> needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    get_dashboard(config)?.bookmarks
+}
+
+/// Fetches all thematic campus spaces and their subscription state (`/espaces-thematiques`).
+pub fn list_spaces(
+    config: Config,
+) -> SpaceCatalog needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = spaces_url(config)
+    let key = "ent:spaces:${config.base_url}"
+    let html = fetch_page(config, key, url)?
+    let catalog = parse_spaces_page(config.base_url, html)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    catalog
+}
+
+/// Fetches dashboard widget layout preferences and anti-CSRF token (`/preferences`).
+pub fn get_preferences(
+    config: Config,
+) -> DashboardPreferences needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = preferences_url(config)
+    let key = "ent:preferences:${config.base_url}"
+    let html = fetch_page(config, key, url)?
+    let prefs = parse_preferences_page(html)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    prefs
+}
+
+// ---------------------------------------------------------------------------
+// Favorites & Moodle cache mutations (`umyapps`, `umoodle`)
+// ---------------------------------------------------------------------------
+
+/// Pins `app_id` to the user's favorite applications list.
+pub fn add_favorite_app(
+    config: Config,
+    app_id: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let _ = send_authed_get(config, favorite_add_url(config, app_id))?
+    invalidate_apps_cache(config)
+}
+
+/// Unpins `app_id` from the user's favorite applications list.
+pub fn remove_favorite_app(
+    config: Config,
+    app_id: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let _ = send_authed_get(config, favorite_remove_url(config, app_id))?
+    invalidate_apps_cache(config)
+}
+
+/// Persists a custom order for favorite applications (`applist` CSV).
+pub fn reorder_favorite_apps(
+    config: Config,
+    app_ids: [str],
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let _ = send_authed_get(config, favorite_reorder_url(config, app_ids))?
+    invalidate_apps_cache(config)
+}
+
+/// Clears the server-side Moodle courses cache (`umoodle_umycourses`).
+pub fn refresh_moodle_courses_cache(
+    config: Config,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let _ = send_authed_get(config, moodle_cache_refresh_url(config))?
+    hemo.core.Cache.remove("ent:moodle_courses:${config.base_url}")
+    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
+}
+
+// ---------------------------------------------------------------------------
+// Todo List JSON CRUD (`tx_todolist_todolist`)
+// ---------------------------------------------------------------------------
+
+/// Creates a new task (empty `task_id`) or updates an existing task.
+pub fn save_task(
+    config: Config,
+    input: TodoTaskInput,
+) -> TodoActionResult needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = todo_action_url(config, "task")
+    let raw = send_authed_form_post(config, url, todo_save_body(input), "")?
+    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
+    parse_todo_action_result(raw)?
+}
+
+/// Toggles the completion state of `task_id`.
+pub fn set_task_done(
+    config: Config,
+    task_id: str,
+    done: bool,
+) -> TodoActionResult needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = todo_action_url(config, "done")
+    let raw = send_authed_form_post(config, url, todo_done_body(task_id, done), "")?
+    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
+    parse_todo_action_result(raw)?
+}
+
+/// Deletes `task_id` from the Todo List.
+pub fn delete_task(
+    config: Config,
+    task_id: str,
+) -> TodoActionResult needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = todo_action_url(config, "delete")
+    let raw = send_authed_form_post(config, url, todo_delete_body(task_id), "")?
+    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
+    parse_todo_action_result(raw)?
+}
+
+/// Persists a custom ordering of Todo List task IDs.
+pub fn sort_tasks(
+    config: Config,
+    task_ids: [str],
+) -> TodoActionResult needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = todo_action_url(config, "sort")
+    let raw = send_authed_form_post(config, url, todo_sort_body(task_ids), "")?
+    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
+    parse_todo_action_result(raw)?
+}
+
+/// Dismisses pending Todo List reminder alerts.
+pub fn dismiss_task_reminders(
+    config: Config,
+) -> TodoActionResult needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = todo_action_url(config, "reminder")
+    let raw = send_authed_form_post(config, url, "", "")?
+    parse_todo_action_result(raw)?
+}
+
+// ---------------------------------------------------------------------------
+// Bookmarks CRUD (`tx_seum_mysignet`)
+// ---------------------------------------------------------------------------
+
+/// Adds an ENT page to personal bookmarks (`tx_seum_mysignet`).
+pub fn create_bookmark(
+    config: Config,
+    page_id: str,
+    sys_id: str,
+    title: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let _ = send_authed_get(config, bookmark_create_url(config, page_id, sys_id, title))?
+    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
+}
+
+/// Removes a bookmark by its TYPO3 `page_id`.
+pub fn delete_bookmark_by_page(
+    config: Config,
+    page_id: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let _ = send_authed_get(config, bookmark_delete_url(config, page_id))?
+    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
+}
+
+/// Removes a bookmark from the home widget by its `signet_id` (`data-suid`).
+pub fn delete_bookmark_from_home(
+    config: Config,
+    signet_id: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let _ = send_authed_get(config, bookmark_delete_home_url(config, signet_id))?
+    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
+}
+
+// ---------------------------------------------------------------------------
+// Thematic spaces & dashboard layout (`tx_udashboard_*`, CSRF token required)
+// ---------------------------------------------------------------------------
+
+/// Subscribes to thematic space `space_id`. If `csrf_token` is empty, fetches
+/// a fresh `X-TYPO3-RequestToken` from `/espaces-thematiques` automatically.
+pub fn subscribe_space(
+    config: Config,
+    space_id: str,
+    csrf_token: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let token = if !csrf_token.is_empty() { csrf_token } else { list_spaces(config)?.csrf_token }
+    let _ = send_authed_form_post(config, space_subscribe_url(config, space_id), "", token)?
+    hemo.core.Cache.remove("ent:spaces:${config.base_url}")
+    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
+}
+
+/// Unsubscribes from thematic space `space_id`.
+pub fn unsubscribe_space(
+    config: Config,
+    space_id: str,
+    csrf_token: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let token = if !csrf_token.is_empty() { csrf_token } else { list_spaces(config)?.csrf_token }
+    let _ = send_authed_form_post(config, space_unsubscribe_url(config, space_id), "", token)?
+    hemo.core.Cache.remove("ent:spaces:${config.base_url}")
+    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
+}
+
+/// Adds dashboard widget `widget_id` using `X-TYPO3-RequestToken`.
+pub fn add_dashboard_widget(
+    config: Config,
+    widget_id: str,
+    csrf_token: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let token = if !csrf_token.is_empty() { csrf_token } else { get_preferences(config)?.csrf_token }
+    let _ = send_authed_form_post(config, widget_add_url(config, widget_id), "", token)?
+    invalidate_dashboard_cache(config)
+}
+
+/// Removes dashboard widget `widget_id` using `X-TYPO3-RequestToken`.
+pub fn remove_dashboard_widget(
+    config: Config,
+    widget_id: str,
+    csrf_token: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let token = if !csrf_token.is_empty() { csrf_token } else { get_preferences(config)?.csrf_token }
+    let _ = send_authed_form_post(config, widget_remove_url(config, widget_id), "", token)?
+    invalidate_dashboard_cache(config)
+}
+
+/// Persists multi-column widget ordering on the home dashboard.
+pub fn reorder_dashboard(
+    config: Config,
+    columns: Vec<Vec<str>>,
+    moved_id: str,
+    csrf_token: str,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let token = if !csrf_token.is_empty() { csrf_token } else { get_dashboard(config)?.reorder_token }
+    let body = dashboard_reorder_body(columns, moved_id)
+    let _ = send_authed_form_post(config, dashboard_reorder_url(config), body, token)?
+    invalidate_dashboard_cache(config)
+}
+
+/// Ends the active ENT CAS session (`CASOFF`) and invalidates local auth state.
+pub fn logout(
+    config: Config,
+) needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let _ = send_authed_get(config, logout_url(config))?
+    hemo.core.Auth.invalidate(config.service_id)
+    invalidate_dashboard_cache(config)
+}
+
+// ---------------------------------------------------------------------------
+// Internal transport & cache helpers
+// ---------------------------------------------------------------------------
+
+priv fn fetch_page(
+    config: Config,
+    cache_key: str,
+    url: str,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    hemo.core.log_info(.LogServiceFetch, url)
+    hemo.core.fetch_authenticated_cached(config.service_id, cache_key, url, config.cache_ttl_ms)?
+}
+
+priv fn send_authed_get(
+    config: Config,
+    url: str,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let session = hemo.core.ensure_valid_session(config.service_id)?
+    let req = attach_ent_session(hemo.core.HttpRequest.get(url), session)
+    hemo.core.log_info(.LogServiceFetch, url)
+    hemo.core.send_with_retry(req)?.body
+}
+
+priv fn send_authed_form_post(
+    config: Config,
+    url: str,
+    body: str,
+    csrf_token: str,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let session = hemo.core.ensure_valid_session(config.service_id)?
+    let req = attach_ent_session(hemo.core.HttpRequest.post(url, body), session)
+        .with_header("Content-Type", "application/x-www-form-urlencoded")
+    let final_req = if !csrf_token.is_empty() {
+        req.with_header("X-TYPO3-RequestToken", csrf_token)
+    } else {
+        req
+    }
+    hemo.core.log_info(.LogServiceFetch, url)
+    hemo.core.send_with_retry(final_req)?.body
+}
+
+priv fn attach_ent_session(
+    move req: hemo.core.HttpRequest,
+    session: hemo.core.AuthSession,
+) -> hemo.core.HttpRequest {
+    match session.kind {
+        .BearerToken => req.with_header("Authorization", "Bearer ${session.token}")
+        .CasTicket => req.with_header("X-Cas-Ticket", session.token)
+        .CookieJar => req.with_header("Cookie", session.token)
+    }
+}
+
+priv fn invalidate_apps_cache(config: Config) needs { hemo.core.Cache } {
+    hemo.core.Cache.remove("ent:apps:${config.base_url}")
+    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
+}
+
+priv fn invalidate_dashboard_cache(config: Config) needs { hemo.core.Cache } {
+    hemo.core.Cache.remove("ent:dashboard:${config.base_url}")
+    hemo.core.Cache.remove("ent:preferences:${config.base_url}")
+}

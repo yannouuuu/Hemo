@@ -1,0 +1,225 @@
+/// Pure HTML parsers for dedicated TYPO3 ENT subpages:
+/// `/mes-applications` (`AppCatalog`), `/etu/actualites` (`NewsItem`),
+/// `/mes-cours-moodle` (`MoodleCourseLink`), `/espaces-thematiques`
+/// (`SpaceCatalog`), and `/preferences` (`DashboardPreferences`).
+namespace hemo.ent
+
+/// Parses `/mes-applications` into favorites, categories, and the full catalog.
+pub fn parse_apps_catalog(base_url: str, html: str) -> AppCatalog fails { hemo.core.Error } {
+    ensure_authenticated_html(html)?
+    let favorites = parse_favorite_apps(base_url, html)
+    let (categories, cat_map) = parse_app_categories(html)
+    let apps = parse_all_app_cards(base_url, html, cat_map)
+    AppCatalog { favorites, categories, apps }
+}
+
+/// Parses `/etu/actualites` (both featured `--top` cards and standard list items).
+pub fn parse_news_page(base_url: str, html: str) -> Vec<NewsItem> fails { hemo.core.Error } {
+    ensure_authenticated_html(html)?
+    let out: Vec<NewsItem> = []
+    let featured = collect_elements_by_marker(html, "li", "ent-listnews__list__item--top")
+    for elem in featured {
+        if parse_news_card(base_url, elem, true) is .Some(item) {
+            out.push(item)
+        }
+    }
+    let regular = collect_elements_by_marker(html, "li", "ent-listnews__list__item\"")
+    for elem in regular {
+        if parse_news_card(base_url, elem, false) is .Some(item) {
+            out.push(item)
+        }
+    }
+    if out.is_empty() {
+        return parse_dashboard_news(base_url, html)
+    }
+    out
+}
+
+/// Parses `/mes-cours-moodle` into normalized Moodle course links.
+pub fn parse_moodle_courses_page(
+    base_url: str,
+    html: str,
+) -> Vec<MoodleCourseLink> fails { hemo.core.Error } {
+    ensure_authenticated_html(html)?
+    parse_moodle_course_items(base_url, html)
+}
+
+/// Parses `/espaces-thematiques` into subscribable spaces plus the CSRF token.
+pub fn parse_spaces_page(base_url: str, html: str) -> SpaceCatalog fails { hemo.core.Error } {
+    ensure_authenticated_html(html)?
+    let csrf_token = extract_attr(html, "data-udashboard-token") ?? ""
+    let elems = collect_elements_by_marker(html, "li", "ulk-c-listThemes__item")
+    let spaces: Vec<ThematicSpace> = []
+    for elem in elems {
+        if parse_space_card(base_url, elem) is .Some(space) {
+            spaces.push(space)
+        }
+    }
+    SpaceCatalog { csrf_token, spaces }
+}
+
+/// Parses `/preferences` into widget placement entries plus the CSRF token.
+pub fn parse_preferences_page(html: str) -> DashboardPreferences fails { hemo.core.Error } {
+    ensure_authenticated_html(html)?
+    let csrf_token = extract_attr(html, "data-udashboard-token")
+        ?? (extract_attr(html, "data-reorder-token")
+            ?? (extract_input_value(html, "__RequestToken") ?? ""))
+    let elems = collect_elements_by_marker(html, "li", "id=\"dbitem-")
+    let widgets: Vec<WidgetPreference> = []
+    for elem in elems {
+        if parse_widget_pref_item(elem) is .Some(pref) {
+            widgets.push(pref)
+        }
+    }
+    DashboardPreferences { csrf_token, widgets }
+}
+
+priv fn extract_input_value(html: str, input_name: str) -> Option<str> {
+    let marker = "name=\"${input_name}\""
+    let .Some(hit) = find_substr_from(html, marker, 0) else { return .None }
+    let .Some(open) = find_opening_tag_back(html, "input", hit) else { return .None }
+    let tag = opening_tag_slice(html, open)
+    extract_attr(tag, "value")
+}
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+priv fn parse_app_categories(html: str) -> (Vec<AppCategory>, Map<str, str>) {
+    let elems = collect_elements_by_marker(html, "li", "applist__menu__item")
+    let list: Vec<AppCategory> = []
+    let lookup: Map<str, str> = Map.new()
+    for elem in elems {
+        let href = extract_attr(elem, "href") ?? ""
+        let id = extract_cat_suffix(href, "#cat-")
+        let name = extract_anchor_text(elem)
+        if !id.is_empty() && !name.is_empty() {
+            lookup.insert(id.clone(), name.clone())
+            list.push(AppCategory { id, name })
+        }
+    }
+    (list, lookup)
+}
+
+priv fn parse_all_app_cards(
+    base_url: str,
+    html: str,
+    cat_map: Map<str, str>,
+) -> Vec<AppEntry> {
+    let elems = collect_elements_by_marker(html, "li", "applist__item__list__item")
+    let out: Vec<AppEntry> = []
+    for elem in elems {
+        if parse_single_app_card(base_url, elem, cat_map) is .Some(entry) {
+            out.push(entry)
+        }
+    }
+    out
+}
+
+priv fn parse_single_app_card(
+    base_url: str,
+    elem: str,
+    cat_map: Map<str, str>,
+) -> Option<AppEntry> {
+    let title = extract_text_by_marker(elem, "a", "applist__item__list__item__text__header__title")
+    if title.is_empty() {
+        return .None
+    }
+    let id = extract_attr(elem, "data-appid") ?? ""
+    let cat_id = extract_cat_suffix(elem, "catapp-")
+    let cat_name = cat_map.lookup(cat_id) ?? ""
+    let href = extract_attr(elem, "href") ?? ""
+    let description = extract_text_by_marker(elem, "div", "applist__item__list__item__text__descr")
+    let fiche_url = extract_fiche_href(base_url, elem)
+    let is_favorite = detect_app_favorite_flag(elem)
+
+    .Some(AppEntry {
+        id,
+        title,
+        url: resolve_portal_url(base_url, href),
+        icon_url: extract_img_src(base_url, elem),
+        description,
+        fiche_url,
+        category_id: cat_id,
+        category_name: cat_name,
+        is_favorite,
+    })
+}
+
+priv fn extract_fiche_href(base_url: str, elem: str) -> str {
+    let blocks = collect_elements_by_marker(elem, "div", "applist__item__list__item__text__fichelink")
+    if blocks.is_empty() {
+        return ""
+    }
+    let href = extract_attr(blocks[0], "href") ?? ""
+    resolve_portal_url(base_url, href)
+}
+
+priv fn detect_app_favorite_flag(elem: str) -> bool {
+    let btns = collect_elements_by_marker(elem, "button", "data-appid=")
+    if btns.is_empty() {
+        return false
+    }
+    let tag = opening_tag_slice(btns[0], 0)
+    let cls = extract_attr(tag, "class") ?? ""
+    cls.contains("remove") || cls.contains("removefav")
+}
+
+priv fn parse_news_card(base_url: str, elem: str, featured: bool) -> Option<NewsItem> {
+    let href = extract_attr(elem, "href") ?? ""
+    let title = extract_text_by_marker(elem, "span", "u-order-1")
+    let fallback = extract_attr(elem, "title") ?? ""
+    let final_title = if !title.is_empty() { title } else { fallback }
+    if final_title.is_empty() {
+        return .None
+    }
+    .Some(NewsItem {
+        title: final_title,
+        url: resolve_portal_url(base_url, href),
+        category: extract_text_by_marker(elem, "span", "u-order-0"),
+        category_initial: extract_text_by_marker(elem, "div", "categorypicto"),
+        image_url: extract_img_src(base_url, elem),
+        is_featured: featured,
+    })
+}
+
+priv fn parse_space_card(base_url: str, elem: str) -> Option<ThematicSpace> {
+    let id = extract_attr(elem, "data-space") ?? ""
+    let title = extract_text_by_marker(elem, "span", "ulk-c-listThemes__item__link__title")
+    if id.is_empty() && title.is_empty() {
+        return .None
+    }
+    let link_elems = collect_elements_by_marker(elem, "a", "ulk-c-listThemes__item__link")
+    let href = if !link_elems.is_empty() { extract_attr(link_elems[0], "href") ?? "" } else { "" }
+    let icon_blocks = collect_elements_by_marker(elem, "div", "ulk-c-listThemes__item__icon")
+    let icon_url = if !icon_blocks.is_empty() { extract_img_src(base_url, icon_blocks[0]) } else { "" }
+    let subscribed = elem.contains("removespace") || elem.contains("class=\"myspace ")
+    .Some(ThematicSpace {
+        id,
+        title,
+        url: resolve_portal_url(base_url, href),
+        icon_url,
+        subscribed,
+    })
+}
+
+priv fn parse_widget_pref_item(elem: str) -> Option<WidgetPreference> {
+    let uid = extract_attr(elem, "data-uid") ?? ""
+    let name = extract_text_by_marker(elem, "span", "dbprefs__item__name")
+    if uid.is_empty() && name.is_empty() {
+        return .None
+    }
+    let pos_text = extract_text_by_marker(elem, "span", "dbprefs__item__order")
+    let position = parse_u32_opt(pos_text) ?? 0u32
+    let column = extract_selected_column(elem)
+    .Some(WidgetPreference { uid, name, column, position })
+}
+
+priv fn extract_selected_column(elem: str) -> u32 {
+    let .Some(sel_pos) = find_substr_from(elem, " selected", 0) else { return 1 }
+    let .Some(open) = find_opening_tag_back(elem, "option", sel_pos) else { return 1 }
+    let tag = opening_tag_slice(elem, open)
+    let raw = extract_attr(tag, "value") ?? "1"
+    parse_u32_opt(raw) ?? 1u32
+}
