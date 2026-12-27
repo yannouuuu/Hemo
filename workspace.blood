@@ -4,6 +4,7 @@ Workspace {
         "packages/hemo-scodoc",
         "packages/hemo-moodle",
         "packages/hemo-ent",
+        "packages/hemo-directory",
         "packages/hemo-live",
         "packages/hemo-cli",
     ]
