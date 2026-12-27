@@ -1,0 +1,403 @@
+/// Reusable in-memory mock layers and inspection controls for every `hemo.core`
+/// algebraic effect. Enables deterministic unit tests and offline CLI demos with
+/// zero real network or clock dependencies.
+namespace hemo.core
+
+// ---------------------------------------------------------------------------
+// Clock mock layers
+// ---------------------------------------------------------------------------
+
+/// Stateless `Clock` layer that always returns `now_ms`.
+pub layer Clock.Fixed(now_ms: u64): Clock {
+    fn now_ms() -> u64 { now_ms }
+}
+
+/// Control surface for advancing or resetting `Clock.Manual`.
+pub service ClockControl {
+    fn set_ms(now_ms: u64)
+    fn advance_ms(delta_ms: u64)
+}
+
+/// Mutable in-memory `Clock` layer backed by a `Shared<Mutex<u64>>`.
+pub layer Clock.Manual(initial_ms: u64): Clock, ClockControl {
+    let state: Shared<Mutex<u64>> = Shared.new_mutex(initial_ms)
+
+    fn now_ms() -> u64 {
+        state.with_mutex { t => t }
+    }
+
+    fn set_ms(now_ms: u64) {
+        state.with_mutex { t => t = now_ms }
+    }
+
+    fn advance_ms(delta_ms: u64) {
+        state.with_mutex { t => t += delta_ms }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Logger mock layers
+// ---------------------------------------------------------------------------
+
+/// Discards all log entries.
+pub layer Logger.Null: Logger {
+    fn record(entry: LogEntry) {
+        let _ = entry
+    }
+}
+
+/// Control surface for inspecting logs captured by `Logger.Memory`.
+pub service LoggerControl {
+    fn entries() -> Vec<LogEntry>
+    fn len() -> u64
+    fn clear()
+}
+
+/// In-memory `Logger` layer that records every localized `LogEntry`.
+pub layer Logger.Memory(): Logger, LoggerControl {
+    let state: Shared<Mutex<Vec<LogEntry>>> = Shared.new_mutex([])
+
+    fn record(entry: LogEntry) {
+        state.with_mutex { entries =>
+            entries.push(entry.clone())
+        }
+    }
+
+    fn entries() -> Vec<LogEntry> {
+        state.with_mutex { entries => entries.clone() }
+    }
+
+    fn len() -> u64 {
+        state.with_mutex { entries => entries.len() }
+    }
+
+    fn clear() {
+        state.with_mutex { entries => entries.clear() }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Cache mock layer
+// ---------------------------------------------------------------------------
+
+/// Counters exposed by `CacheControl` for observability in tests and CLI demos.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CacheStats {
+    pub hits: u64 = 0
+    pub misses: u64 = 0
+    pub puts: u64 = 0
+}
+
+priv struct CacheState {
+    entries: Map<str, CacheEntry>
+    stats: CacheStats
+}
+
+/// Control surface for inspecting and clearing `Cache.Memory`.
+pub service CacheControl {
+    fn stats() -> CacheStats
+    fn clear()
+}
+
+/// In-memory TTL-aware `Cache` layer driven by the ambient `Clock` effect.
+pub layer Cache.Memory(): Cache, CacheControl needs { Clock } {
+    let state: Shared<Mutex<CacheState>> = Shared.new_mutex(CacheState {
+        entries: Map.new(),
+        stats: CacheStats {},
+    })
+
+    fn get(key: str) -> Option<CacheEntry> {
+        let now = Clock.now_ms()
+        state.with_mutex { s =>
+            if s.entries.get_cloned(key) is .Some(entry) {
+                if entry.is_expired(now) {
+                    let _ = s.entries.remove(key)
+                    s.stats.misses += 1
+                    .None
+                } else {
+                    s.stats.hits += 1
+                    .Some(entry)
+                }
+            } else {
+                s.stats.misses += 1
+                .None
+            }
+        }
+    }
+
+    fn put(key: str, value: str, ttl_ms: u64) {
+        let now = Clock.now_ms()
+        state.with_mutex { s =>
+            let entry = CacheEntry {
+                value: value.clone(),
+                stored_at_ms: now,
+                ttl_ms,
+            }
+            s.entries.insert(key.clone(), move entry)
+            s.stats.puts += 1
+        }
+    }
+
+    fn remove(key: str) {
+        state.with_mutex { s =>
+            let _ = s.entries.remove(key)
+        }
+    }
+
+    fn stats() -> CacheStats {
+        state.with_mutex { s => s.stats }
+    }
+
+    fn clear() {
+        state.with_mutex { s =>
+            s.entries = Map.new()
+            s.stats = CacheStats {}
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Retry mock layer
+// ---------------------------------------------------------------------------
+
+/// Counters recorded by `Retry.Immediate` without sleeping.
+@derive(Copy, Eq, Show)
+pub struct RetryStats {
+    pub waits: u64 = 0
+    pub total_delay_ms: u64 = 0
+}
+
+/// Control surface for inspecting backoff waits during deterministic tests.
+pub service RetryControl {
+    fn stats() -> RetryStats
+}
+
+/// Deterministic `Retry` layer that records delays immediately without sleeping.
+pub layer Retry.Immediate(policy: RetryPolicy): Retry, RetryControl {
+    let state: Shared<Mutex<RetryStats>> = Shared.new_mutex(RetryStats {})
+
+    fn policy() -> RetryPolicy { policy }
+
+    fn wait(attempt: u32, delay_ms: u64) {
+        let _ = attempt
+        state.with_mutex { s =>
+            s.waits += 1
+            s.total_delay_ms += delay_ms
+        }
+    }
+
+    fn stats() -> RetryStats {
+        state.with_mutex { s => s }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Auth mock layer
+// ---------------------------------------------------------------------------
+
+/// Seed configuration for `Auth.Memory`.
+pub struct AuthTable {
+    priv sessions: Map<str, AuthSession>
+    priv refresh_kinds: Map<str, AuthKind>
+    priv refresh_ttl_ms: u64
+}
+
+/// Creates an empty `AuthTable`.
+pub fn AuthTable.new() -> AuthTable {
+    AuthTable {
+        sessions: Map.new(),
+        refresh_kinds: Map.new(),
+        refresh_ttl_ms: 1_800_000,
+    }
+}
+
+/// Registers an initial synthetic session for `session.service_id`.
+/// Invalidating a registered service causes `Auth.Memory` to mint a fresh
+/// synthetic token on the next lookup so refresh paths are testable.
+pub fn AuthTable.with_session(move table: AuthTable, move session: AuthSession) -> AuthTable {
+    let sid = session.service_id.clone()
+    let kind = session.kind
+    table.refresh_kinds.insert(sid.clone(), kind)
+    table.sessions.insert(move sid, move session)
+    table
+}
+
+/// Control surface for mutating or observing `Auth.Memory`.
+pub service AuthControl {
+    fn put_session(session: AuthSession)
+    fn invalidation_count() -> u64
+}
+
+priv struct AuthState {
+    sessions: Map<str, AuthSession>
+    refresh_kinds: Map<str, AuthKind>
+    refresh_ttl_ms: u64
+    invalidations: u64
+    next_generation: u64
+}
+
+priv fn make_auth_state(move table: AuthTable) -> Shared<Mutex<AuthState>> {
+    Shared.new_mutex(AuthState {
+        sessions: table.sessions,
+        refresh_kinds: table.refresh_kinds,
+        refresh_ttl_ms: table.refresh_ttl_ms,
+        invalidations: 0,
+        next_generation: 1,
+    })
+}
+
+/// In-memory `Auth` layer storing synthetic sessions and supporting deterministic
+/// invalidation/refresh flows.
+pub layer Auth.Memory(move table: AuthTable): Auth, AuthControl needs { Clock } {
+    let state: Shared<Mutex<AuthState>> = make_auth_state(move table)
+
+    fn session(service_id: str) -> AuthSession fails { Error } {
+        let now = Clock.now_ms()
+        state.with_mutex { s =>
+            if s.sessions.get_cloned(service_id) is .Some(existing) {
+                existing
+            } else if s.refresh_kinds.get_cloned(service_id) is .Some(kind) {
+                let gen = s.next_generation
+                s.next_generation += 1
+                let renewed = AuthSession {
+                    service_id: service_id.clone(),
+                    kind,
+                    token: "synthetic-token-${service_id}-${gen}",
+                    expires_at_ms: now + s.refresh_ttl_ms,
+                }
+                s.sessions.insert(service_id.clone(), renewed.clone())
+                renewed
+            } else {
+                fail Error.auth_required(service_id)
+            }
+        }
+    }
+
+    fn invalidate(service_id: str) {
+        state.with_mutex { s =>
+            let _ = s.sessions.remove(service_id)
+            s.invalidations += 1
+        }
+    }
+
+    fn put_session(session: AuthSession) {
+        state.with_mutex { s =>
+            let sid = session.service_id.clone()
+            s.refresh_kinds.insert(sid.clone(), session.kind)
+            s.sessions.insert(move sid, session.clone())
+        }
+    }
+
+    fn invalidation_count() -> u64 {
+        state.with_mutex { s => s.invalidations }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// HTTP mock layer
+// ---------------------------------------------------------------------------
+
+/// Single scripted reply in `MockHttpTable`.
+@derive(Eq, Show)
+pub enum MockReply {
+    Respond { response: HttpResponse }
+    Fail { error: Error }
+}
+
+/// URL-to-reply routing table for `Http.Mock`.
+/// Each URL holds a queue of replies; once the final reply is reached it keeps
+/// returning that last reply so steady routes work across repeated calls.
+pub struct MockHttpTable {
+    priv routes: Map<str, Vec<MockReply>>
+}
+
+/// Creates an empty `MockHttpTable`.
+pub fn MockHttpTable.new() -> MockHttpTable {
+    MockHttpTable { routes: Map.new() }
+}
+
+/// Registers a steady `200 OK` route returning `body`.
+pub fn MockHttpTable.with_ok(move table: MockHttpTable, url: str, body: str) -> MockHttpTable {
+    table.with_response(url, HttpResponse.ok(body))
+}
+
+/// Registers a steady response for `url`.
+pub fn MockHttpTable.with_response(
+    move table: MockHttpTable,
+    url: str,
+    move response: HttpResponse,
+) -> MockHttpTable {
+    table.routes.insert(url.clone(), [.Respond(move response)])
+    table
+}
+
+/// Registers a scripted sequence of replies for `url` (e.g., transient 503 then 200).
+pub fn MockHttpTable.with_sequence(
+    move table: MockHttpTable,
+    url: str,
+    move replies: Vec<MockReply>,
+) -> MockHttpTable {
+    table.routes.insert(url.clone(), move replies)
+    table
+}
+
+/// Merges all routes from `other` into `table` (later routes overwrite earlier ones).
+pub fn MockHttpTable.merge(move table: MockHttpTable, move other: MockHttpTable) -> MockHttpTable {
+    other.routes.for_each { url, replies =>
+        table.routes.insert(url.clone(), replies.clone())
+    }
+    table
+}
+
+/// Control surface for inspecting requests handled by `Http.Mock`.
+pub service HttpControl {
+    fn requests() -> Vec<HttpRequest>
+    fn request_count() -> u64
+}
+
+priv struct HttpMockState {
+    routes: Map<str, Vec<MockReply>>
+    cursors: Map<str, u64>
+    recorded: Vec<HttpRequest>
+}
+
+priv fn make_http_state(move table: MockHttpTable) -> Shared<Mutex<HttpMockState>> {
+    Shared.new_mutex(HttpMockState {
+        routes: table.routes,
+        cursors: Map.new(),
+        recorded: [],
+    })
+}
+
+/// Deterministic offline `Http` layer backed by a `MockHttpTable`.
+pub layer Http.Mock(move table: MockHttpTable): Http, HttpControl {
+    let state: Shared<Mutex<HttpMockState>> = make_http_state(move table)
+
+    fn send(request: HttpRequest) -> HttpResponse fails { Error } {
+        state.with_mutex { s =>
+            s.recorded.push(request.clone())
+            let found = s.routes.get_cloned(request.url)
+            let .Some(replies) = found else {
+                return HttpResponse.with_status(404, "mock route not found: ${request.url}")
+            }
+            if replies.is_empty() {
+                return HttpResponse.with_status(404, "empty mock route: ${request.url}")
+            }
+            let idx = s.cursors.get_cloned(request.url) ?? 0
+            let chosen_idx = if idx < replies.len() { idx } else { replies.len() - 1 }
+            s.cursors.insert(request.url.clone(), idx + 1)
+            match replies[chosen_idx] {
+                .Respond(response) => response.clone()
+                .Fail(err) => fail err.clone()
+            }
+        }
+    }
+
+    fn requests() -> Vec<HttpRequest> {
+        state.with_mutex { s => s.recorded.clone() }
+    }
+
+    fn request_count() -> u64 {
+        state.with_mutex { s => s.recorded.len() }
+    }
+}

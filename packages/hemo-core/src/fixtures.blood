@@ -1,0 +1,33 @@
+/// Synthetic JSON fixture loader driven by Blood's `std.sys.Fs` effect.
+/// Because `hemo-core` declares `caps: []`, callers supply either real disk
+/// access (in the CLI) or `std.sys.MemFs` (in pure unit tests).
+namespace hemo.core
+
+/// Pairs a synthetic mock URL with its local fixture file path.
+@derive(Eq, Show)
+pub struct FixtureRoute {
+    pub url: str
+    pub path: str
+}
+
+/// Reads a UTF-8 synthetic fixture file through `std.sys.Fs`.
+pub fn load_fixture(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => fail Error.fixture(path)
+        std.Malformed { .. } => fail Error.fixture("invalid UTF-8 in $path")
+    }
+}
+
+/// Loads each `FixtureRoute` from `std.sys.Fs` into a ready-to-use `MockHttpTable`.
+pub fn load_mock_routes(
+    routes: [FixtureRoute],
+) -> MockHttpTable needs { std.sys.Fs } fails { Error } {
+    let table = MockHttpTable.new()
+    for route in routes {
+        let body = load_fixture(route.path)?
+        table = table.with_ok(route.url, body)
+    }
+    table
+}

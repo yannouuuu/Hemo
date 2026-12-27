@@ -1,0 +1,159 @@
+/// Unit tests for `hemo-core` effects, CAS flow, retry/cache composition,
+/// localization catalogs, and mock handlers.
+namespace hemo.core
+
+test "i18n resolves EN and FR catalogs and formats errors" {
+    assert Locale.from_str("en")? == .En
+    assert Locale.from_str("FR")? == .Fr
+    assert Locale.code(.En) == "en"
+    assert Locale.code(.Fr) == "fr"
+
+    provide { I18n.Catalog(.En) } {
+        let msg = Error.http_status(503, "/api/demo").localized()
+        assert msg.contains("HTTP 503")
+        assert msg.contains("Upstream service returned an error status")
+    }
+
+    provide { I18n.Catalog(.Fr) } {
+        let msg = Error.http_status(503, "/api/demo").localized()
+        assert msg.contains("HTTP 503")
+        assert msg.contains("Le service distant")
+    }
+
+    let bad_locale = try Locale.from_str("de")
+    assert bad_locale.is_err()
+}
+
+test "backoff delay scales exponentially with attempt number" {
+    let policy = RetryPolicy { max_attempts: 4, base_delay_ms: 50, backoff_factor: 2 }
+    assert backoff_delay_ms(policy, 1) == 50
+    assert backoff_delay_ms(policy, 2) == 100
+    assert backoff_delay_ms(policy, 3) == 200
+}
+
+test "CAS negotiation validates ST- ticket and sets session expiry" {
+    let url = "https://cas.example.test/serviceValidate?service=https://notes.example.test"
+    let table = MockHttpTable.new().with_ok(
+        url,
+        r#"{"ticket":"ST-9042-demo","principal":"student-demo-01"}"#,
+    )
+
+    provide {
+        Http.Mock(move table),
+        Clock.Fixed(1_000_000),
+        Logger.Memory(),
+        I18n.Catalog(.En),
+    } {
+        let config = CasConfig {
+            cas_base_url: "https://cas.example.test",
+            target_service_url: "https://notes.example.test",
+            service_id: "demo-service",
+            session_ttl_ms: 60_000,
+        }
+        let session = negotiate_cas_session(config)?
+        assert session.kind == .CasTicket
+        assert session.token == "ST-9042-demo"
+        assert session.expires_at_ms == 1_060_000
+        assert LoggerControl.len() == 2
+        assert HttpControl.request_count() == 1
+    }
+}
+
+test "CAS rejects ticket without ST- prefix" {
+    let parsed = try parse_cas_ticket(r#"{"ticket":"INVALID-1","principal":"student-demo-01"}"#)
+    assert parsed.is_err()
+}
+
+test "fetch_authenticated_cached retries transient 503 and caches result" {
+    let url = "https://api.example.test/resource"
+    let replies: Vec<MockReply> = [
+        .Respond(HttpResponse.with_status(503, "busy")),
+        .Respond(HttpResponse.ok(r#"{"ok":true}"#)),
+    ]
+    let table = MockHttpTable.new().with_sequence(url, move replies)
+    let auth = AuthTable.new().with_session(AuthSession {
+        service_id: "demo",
+        kind: .BearerToken,
+        token: "synthetic-token-1",
+        expires_at_ms: 50_000,
+    })
+    let policy = RetryPolicy { max_attempts: 3, base_delay_ms: 25, backoff_factor: 2 }
+
+    provide {
+        Http.Mock(move table),
+        Auth.Memory(move auth),
+        Clock.Manual(1_000),
+        Cache.Memory(),
+        Retry.Immediate(policy),
+        Logger.Memory(),
+        I18n.Catalog(.En),
+    } {
+        let first = fetch_authenticated_cached("demo", "k1", url, 10_000)?
+        assert first == r#"{"ok":true}"#
+        assert HttpControl.request_count() == 2
+        assert RetryControl.stats().waits == 1
+        assert RetryControl.stats().total_delay_ms == 25
+        assert CacheControl.stats().misses == 1
+        assert CacheControl.stats().puts == 1
+
+        // Second call within TTL hits the cache with zero additional HTTP traffic.
+        let second = fetch_authenticated_cached("demo", "k1", url, 10_000)?
+        assert second == r#"{"ok":true}"#
+        assert HttpControl.request_count() == 2
+        assert CacheControl.stats().hits == 1
+
+        // Advancing clock past TTL expires the entry and triggers a fresh fetch.
+        ClockControl.advance_ms(12_000)
+        let third = fetch_authenticated_cached("demo", "k1", url, 10_000)?
+        assert third == r#"{"ok":true}"#
+        assert HttpControl.request_count() == 3
+    }
+}
+
+test "fetch_authenticated_cached invalidates and refreshes session on HTTP 401" {
+    let url = "https://api.example.test/protected"
+    let replies: Vec<MockReply> = [
+        .Respond(HttpResponse.with_status(401, "expired")),
+        .Respond(HttpResponse.ok(r#"{"status":"ok"}"#)),
+    ]
+    let table = MockHttpTable.new().with_sequence(url, move replies)
+    let auth = AuthTable.new().with_session(AuthSession {
+        service_id: "demo",
+        kind: .BearerToken,
+        token: "stale-token",
+        expires_at_ms: 50_000,
+    })
+
+    provide {
+        Http.Mock(move table),
+        Auth.Memory(move auth),
+        Clock.Fixed(1_000),
+        Cache.Memory(),
+        Retry.Immediate(RetryPolicy {}),
+        Logger.Memory(),
+        I18n.Catalog(.Fr),
+    } {
+        let body = fetch_authenticated_cached("demo", "protected", url, 5_000)?
+        assert body == r#"{"status":"ok"}"#
+        assert AuthControl.invalidation_count() == 1
+        let requests = HttpControl.requests()
+        assert requests.len() == 2
+        assert requests[0].headers[0].value == "Bearer stale-token"
+        assert requests[1].headers[0].value == "Bearer synthetic-token-demo-1"
+    }
+}
+
+test "fixture loader builds mock HTTP table from in-memory filesystem" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/fixtures")?
+        std.sys.write_text("/fixtures/sample.json", r#"{"hello":"world"}"#)?
+        let routes = [FixtureRoute { url: "https://mock.test/sample", path: "/fixtures/sample.json" }]
+        let table = load_mock_routes(routes)?
+
+        provide { Http.Mock(move table) } {
+            let res = Http.send(HttpRequest.get("https://mock.test/sample"))?
+            assert res.status == 200
+            assert res.body == r#"{"hello":"world"}"#
+        }
+    }
+}
