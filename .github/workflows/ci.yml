@@ -59,7 +59,11 @@ jobs:
           ./hemo --help --lang fr
           ./hemo demo --lang en --compact > /dev/null
           ./hemo demo --lang fr --logs --compact > /dev/null
-          ./hemo scodoc bulletin --semester S3 --compact > /dev/null
+          ./hemo scodoc init --compact > /dev/null
+          ./hemo scodoc semesters --compact > /dev/null
+          ./hemo scodoc bulletin --semester 142 --compact > /dev/null
+          ./hemo scodoc absences --semester 142 --compact > /dev/null
+          ./hemo scodoc histograms --semester 142 --compact > /dev/null
           ./hemo moodle site-info --compact > /dev/null
           ./hemo moodle courses --compact > /dev/null
           ./hemo moodle contents --course 101 --compact > /dev/null

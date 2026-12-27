@@ -85,9 +85,9 @@ graph TD
 | Package | Dépendances | Rôle |
 |---|---|---|
 | **[`hemo-core`](packages/hemo-core/)** | `std` | Effets agnostiques (`Http`, `Auth`, `Cache`, `Retry`, `Clock`, `Logger`, `I18n`), `Error` typé, flux CAS, catalogues EN/FR et couches mock |
-| **[`hemo-scodoc`](packages/hemo-scodoc/)** | `hemo-core` | Types normalisés Scodoc_Notes (`SemesterSummary`, `Bulletin`, `TeachingUnit`, `AbsenceReport`), parseurs purs et client par effets |
+| **[`hemo-scodoc`](packages/hemo-scodoc/)** | `hemo-core` | Client ScoDoc_Notes / Passerelle agnostique d'instance (`InitialSession`, `Bulletin` BUT & DUT, `TeachingUnit`, `AbsenceReport`, `SemesterHistograms`) ([doc](packages/hemo-scodoc/README.fr.md)) |
 | **[`hemo-moodle`](packages/hemo-moodle/)** | `hemo-core` | Types ergonomiques Moodle (`PublicConfig`, `MoodleUser`, `Course`, `CourseSection`, `Assignment`, `Announcement`), `QueryBuilder`, REST + AJAX/CAS ([doc](packages/hemo-moodle/README.fr.md)) |
-| **[`hemo-live`](packages/hemo-live/)** | `hemo-core`, `http` | Couches 100 % Blood HTTPS/TLS 1.3, `CookieJar`, redirections et connexion Apereo CAS / extraction `sesskey` |
+| **[`hemo-live`](packages/hemo-live/)** | `hemo-core`, `http` | Couches 100 % Blood HTTPS/TLS 1.3 (avec bascule TLS 1.2 auto pour serveurs legacy), `CookieJar`, redirections et SSO Apereo CAS dynamique |
 | **[`hemo-cli`](packages/hemo-cli/)** | workspace | CLI JSON EN/FR exécutant des requêtes en direct (`--live`) ou des démos hors-ligne |
 
 ---
@@ -103,13 +103,22 @@ blood pkg fetch
 blood check && blood lint && blood test
 ```
 
-### 2. Exécuter en direct via Blood HTTPS / TLS 1.3
+### 2. Exécuter en direct via Blood HTTPS / CAS
 
 ```sh
+# Découverte SSO d'une instance ScoDoc_Notes / Passerelle (sans identifiant)
+blood run hemo.cli.main -- scodoc probe --live --url https://bulletin.example.edu --lang fr
+
+# ScoDoc authentifié via SSO CAS dynamique (sélectionne le dernier semestre)
+HEMO_SCODOC_URL="https://bulletin.example.edu" \
+HEMO_CAS_USER="<identifiant>" \
+HEMO_CAS_PASS="<mot-de-passe>" \
+blood run hemo.cli.main -- scodoc bulletin --live --lang fr
+
 # Découverte publique d'un serveur Moodle et détection CAS (sans identifiant)
 blood run hemo.cli.main -- moodle public-config --live --url https://moodle.example.edu --lang fr --logs
 
-# Authentifié via SSO CAS universitaire (MoodleSession + sesskey AJAX)
+# Authentifié Moodle via SSO CAS universitaire (MoodleSession + sesskey AJAX)
 HEMO_MOODLE_URL="https://moodle.example.edu" \
 HEMO_CAS_USER="<identifiant>" \
 HEMO_CAS_PASS="<mot-de-passe>" \
@@ -125,7 +134,7 @@ blood run hemo.cli.main -- moodle courses --live --lang fr
 
 ```sh
 blood run hemo.cli.main -- demo --lang fr
-blood run hemo.cli.main -- scodoc bulletin --semester S3 --lang fr --logs
+blood run hemo.cli.main -- scodoc bulletin --semester 142 --lang fr --logs
 blood run hemo.cli.main -- moodle contents --course 101 --lang fr
 ```
 
@@ -141,9 +150,12 @@ blood run hemo.cli.main -- moodle contents --course 101 --lang fr
 | Commande | Description |
 |---|---|
 | `demo` | Démo combinée ScoDoc + Moodle avec statistiques de cache |
+| `scodoc probe [--live --url ...]` | Découvre l'URL SSO/CAS Passerelle sans identifiant |
+| `scodoc init` | Charge la configuration Passerelle, les semestres et le dernier relevé |
 | `scodoc semesters` | Liste normalisée des semestres |
-| `scodoc bulletin [--semester S3]` | Relevé de notes UE, Ressources, SAÉ et rangs |
-| `scodoc absences [--semester S3]` | Bilan agrégé des absences |
+| `scodoc bulletin [--semester <id>]` | Relevé de notes BUT/DUT (UE, Ressources, SAÉ et rangs) |
+| `scodoc absences [--semester <id>]` | Bilan agrégé des absences et totaux officiels ScoDoc |
+| `scodoc histograms [--semester <id>]` | Histogrammes promo en 21 tranches (`histosSemestre`) |
 | `moodle public-config [--live --url ...]` | Capacités publiques du site et URL CAS |
 | `moodle site-info` | Profil utilisateur Moodle authentifié |
 | `moodle courses` | Cours inscrits (REST ou AJAX CAS) |
@@ -164,6 +176,7 @@ blood run hemo.cli.main -- moodle contents --course 101 --lang fr
 |---|---|
 | Architecture et câblage des effets (EN) | [docs/architecture.md](docs/architecture.md) |
 | Ajouter un service universitaire (EN) | [docs/adding-a-service.md](docs/adding-a-service.md) |
+| Documentation `hemo-scodoc` | [packages/hemo-scodoc/README.fr.md](packages/hemo-scodoc/README.fr.md) · [EN](packages/hemo-scodoc/README.md) |
 | Documentation `hemo-moodle` | [packages/hemo-moodle/README.fr.md](packages/hemo-moodle/README.fr.md) · [EN](packages/hemo-moodle/README.md) |
 | Guide de contribution | [CONTRIBUTING.fr.md](CONTRIBUTING.fr.md) · [EN](CONTRIBUTING.md) |
 | Guide pour agents IA (EN) | [AGENT.md](AGENT.md) |
