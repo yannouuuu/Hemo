@@ -5,7 +5,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hemo-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/hemo-light.svg">
-  <img alt="Hemo" src="docs/assets/hemo-light.svg" width="180">
+  <img alt="Hemo" src="docs/assets/hemo-light.svg" width="196">
 </picture>
 
 <br>
