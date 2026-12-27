@@ -1,0 +1,119 @@
+/// Effect-driven Moodle client wrapping Moodle's legacy `wsfunction` REST
+/// convention behind ergonomic Blood functions.
+namespace hemo.moodle
+
+/// Builds a Moodle REST webservice URL for `wsfunction` and optional query params.
+pub fn rest_url(config: Config, wsfunction: str, query_suffix: str) -> str {
+    let base = "${config.base_url}/webservice/rest/server.php?wsfunction=${wsfunction}&moodlewsrestformat=json"
+    if query_suffix.is_empty() {
+        base
+    } else {
+        "${base}&${query_suffix}"
+    }
+}
+
+/// Lists enrolled courses (`core_enrol_get_users_courses`).
+pub fn list_courses(
+    config: Config,
+) -> Vec<Course> needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = rest_url(config, "core_enrol_get_users_courses", "")
+    hemo.core.log_info(.LogServiceFetch, url)
+    let raw = hemo.core.fetch_authenticated_cached(
+        config.service_id,
+        "moodle:courses",
+        url,
+        config.cache_ttl_ms,
+    )?
+    let parsed = parse_courses(raw)?
+    hemo.core.log_info(.LogServiceParsed, "moodle:courses")
+    parsed
+}
+
+/// Lists assignments for `course_id` (`mod_assign_get_assignments`).
+pub fn list_assignments(
+    config: Config,
+    course_id: u64,
+) -> Vec<Assignment> needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = rest_url(config, "mod_assign_get_assignments", "courseids[0]=${course_id}")
+    let key = "moodle:assignments:${course_id}"
+    hemo.core.log_info(.LogServiceFetch, url)
+    let raw = hemo.core.fetch_authenticated_cached(
+        config.service_id,
+        key,
+        url,
+        config.cache_ttl_ms,
+    )?
+    let parsed = parse_assignments(raw)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    parsed
+}
+
+/// Lists flattened files across all sections of `course_id` (`core_course_get_contents`).
+pub fn list_files(
+    config: Config,
+    course_id: u64,
+) -> Vec<CourseFile> needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = rest_url(config, "core_course_get_contents", "courseid=${course_id}")
+    let key = "moodle:files:${course_id}"
+    hemo.core.log_info(.LogServiceFetch, url)
+    let raw = hemo.core.fetch_authenticated_cached(
+        config.service_id,
+        key,
+        url,
+        config.cache_ttl_ms,
+    )?
+    let parsed = parse_course_files(raw)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    parsed
+}
+
+/// Lists course forum announcements for `course_id` (`mod_forum_get_forum_discussions`).
+pub fn list_announcements(
+    config: Config,
+    course_id: u64,
+) -> Vec<Announcement> needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = rest_url(config, "mod_forum_get_forum_discussions", "courseid=${course_id}")
+    let key = "moodle:announcements:${course_id}"
+    hemo.core.log_info(.LogServiceFetch, url)
+    let raw = hemo.core.fetch_authenticated_cached(
+        config.service_id,
+        key,
+        url,
+        config.cache_ttl_ms,
+    )?
+    let parsed = parse_announcements(course_id, raw)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    parsed
+}

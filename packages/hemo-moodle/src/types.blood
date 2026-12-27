@@ -1,0 +1,65 @@
+/// Ergonomic domain types hiding Moodle's legacy REST webservice schema
+/// (`wsfunction`, numeric booleans, nested section/module envelopes, and
+/// HTTP-200 JSON exceptions).
+namespace hemo.moodle
+
+/// Submission workflow state for a Moodle assignment.
+@derive(Copy, Eq, Show, std.Json)
+pub enum SubmissionState {
+    NotSubmitted
+    Draft
+    Submitted
+    Graded
+}
+
+/// Normalized Moodle course enrollment entry.
+@derive(Eq, Show, std.Json)
+pub struct Course {
+    pub id: u64
+    pub short_name: str
+    pub full_name: str
+    pub category: str
+    pub progress_percent: Option<u8>
+    pub visible: bool
+}
+
+/// Flattened assignment associated with a Moodle course.
+@derive(Eq, Show, std.Json)
+pub struct Assignment {
+    pub id: u64
+    pub course_id: u64
+    pub name: str
+    pub due_timestamp: Option<u64>
+    pub max_grade: f64
+    pub state: SubmissionState
+}
+
+/// Flattened downloadable resource extracted from Moodle's nested
+/// `sections -> modules -> contents` hierarchy.
+@derive(Eq, Show, std.Json)
+pub struct CourseFile {
+    pub name: str
+    pub section_name: str
+    pub mime_type: str
+    pub size_bytes: u64
+    pub path: str
+}
+
+/// Normalized course forum announcement discussion.
+@derive(Eq, Show, std.Json)
+pub struct Announcement {
+    pub id: u64
+    pub course_id: u64
+    pub title: str
+    pub author_alias: str
+    pub posted_timestamp: u64
+    pub excerpt: str
+}
+
+/// Long-lived Moodle endpoint and caching configuration.
+@derive(Eq, Show)
+pub struct Config {
+    pub base_url: str
+    pub service_id: str = "moodle"
+    pub cache_ttl_ms: u64 = 300_000
+}

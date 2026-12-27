@@ -1,0 +1,116 @@
+/// Unit tests for `hemo-moodle` parsers, legacy REST exception mapping, and
+/// effect-driven client calls.
+namespace hemo.moodle
+
+priv fn sample_config() -> Config {
+    Config { base_url: "https://moodle.example.test", cache_ttl_ms: 60_000 }
+}
+
+priv fn sample_auth() -> hemo.core.AuthTable {
+    hemo.core.AuthTable.new().with_session(hemo.core.AuthSession {
+        service_id: "moodle",
+        kind: .BearerToken,
+        token: "synthetic-moodle-wstoken",
+        expires_at_ms: 900_000,
+    })
+}
+
+test "parse_courses handles integer booleans and nullable progress" {
+    let raw = """
+    [
+      { "id": 101, "shortname": "R3.01", "fullname": "Web & API", "categoryname": "S3", "progress": 75, "visible": 1 },
+      { "id": 102, "shortname": "R3.02", "fullname": "Algo", "categoryname": "S3", "progress": null, "visible": 0 }
+    ]
+    """
+    let courses = parse_courses(raw)?
+    assert courses.len() == 2
+    assert courses[0].progress_percent == .Some(75u8)
+    assert courses[0].visible
+    assert courses[1].progress_percent is .None
+    assert !courses[1].visible
+}
+
+test "parse_assignments flattens nested course assignments and normalizes due dates" {
+    let raw = """
+    {
+      "courses": [
+        {
+          "id": 101,
+          "assignments": [
+            { "id": 5001, "name": "TP1", "duedate": 1761519600, "grade": 20.0, "submission_status": "graded" },
+            { "id": 5002, "name": "Bonus", "duedate": 0, "grade": 10.0, "submission_status": "draft" }
+          ]
+        }
+      ]
+    }
+    """
+    let items = parse_assignments(raw)?
+    assert items.len() == 2
+    assert items[0].course_id == 101
+    assert items[0].due_timestamp == .Some(1761519600)
+    assert items[0].state == .Graded
+    assert items[1].due_timestamp is .None
+    assert items[1].state == .Draft
+}
+
+test "parse_course_files flattens sections and modules" {
+    let raw = """
+    [
+      {
+        "name": "Week 1",
+        "modules": [
+          {
+            "contents": [
+              { "filename": "slides.pdf", "mimetype": "application/pdf", "filesize": 1024, "filepath": "/slides.pdf" }
+            ]
+          }
+        ]
+      }
+    ]
+    """
+    let files = parse_course_files(raw)?
+    assert files.len() == 1
+    assert files[0].name == "slides.pdf"
+    assert files[0].section_name == "Week 1"
+    assert files[0].size_bytes == 1024
+}
+
+test "Moodle HTTP-200 invalidtoken payload maps to AuthExpired error" {
+    let raw = r#"{"exception":"moodle_exception","errorcode":"invalidtoken","message":"Invalid token"}"#
+    let outcome = try parse_courses(raw)
+    assert match outcome {
+        .Err(err) => err.kind == .AuthExpired
+        .Ok(_) => false
+    }
+}
+
+test "Moodle client routes wsfunction URLs through mock effects and caches results" {
+    let config = sample_config()
+    let table = hemo.core.MockHttpTable.new()
+        .with_ok(
+            rest_url(config, "mod_forum_get_forum_discussions", "courseid=101"),
+            r#"{"discussions":[{"id":9001,"name":"Welcome","userfullname":"Prof. A. Martin","created":1763110800,"message":"Synthetic notice"}]}"#,
+        )
+    let auth = sample_auth()
+
+    provide {
+        hemo.core.Http.Mock(move table),
+        hemo.core.Auth.Memory(move auth),
+        hemo.core.Clock.Fixed(1_000),
+        hemo.core.Cache.Memory(),
+        hemo.core.Retry.Immediate(hemo.core.RetryPolicy {}),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.Fr),
+    } {
+        let first = list_announcements(config, 101)?
+        assert first.len() == 1
+        assert first[0].title == "Welcome"
+        assert first[0].author_alias == "Prof. A. Martin"
+        assert hemo.core.HttpControl.request_count() == 1
+
+        let second = list_announcements(config, 101)?
+        assert second.len() == 1
+        assert hemo.core.HttpControl.request_count() == 1
+        assert hemo.core.CacheControl.stats().hits == 1
+    }
+}
