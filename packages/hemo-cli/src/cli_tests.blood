@@ -24,6 +24,15 @@ test "parse_args handles scodoc, moodle, and ent subcommands, locale, and flags"
     assert ent_opts.ent_provider == .Typo3Portal
     assert ent_opts.base_url == "https://ent.example.edu"
 
+    let univ_opts = parse_args(["scodoc", "bulletin", "--live", "-u", "lille", "--unit", "iuta"], .En)?
+    assert univ_opts.command == .ScodocBulletin
+    assert univ_opts.university == "lille"
+    assert univ_opts.unit == "iuta"
+
+    let list_opts = parse_args(["universities", "lille", "--compact"], .En)?
+    assert list_opts.command == .Universities
+    assert list_opts.university == "lille"
+
     let site_opts = parse_args(["moodle", "site-info", "--lang", "fr"], .En)?
     assert site_opts.command == .MoodleSiteInfo
     assert site_opts.locale == .Fr
@@ -113,5 +122,11 @@ test "repository synthetic fixtures parse cleanly across scodoc, moodle, and ent
         let assign_opts = parse_args(["moodle", "assignments", "--lang", "fr", "--fixtures", "fixtures", "--compact"], .En)?
         let assign_out = execute(assign_opts)?
         assert std.json.Cursor.new(assign_out).field("data")?.index(1)?.field("is_late")?.as_bool()? == true
+
+        let univ_out = execute(parse_args(["universities", "lille", "--compact"], .En)?)?
+        let univ_cur = std.json.Cursor.new(univ_out)
+        assert univ_cur.field("service")?.as_str()? == "directory"
+        assert univ_cur.field("data")?.index(0)?.field("id")?.as_str()? == "lille"
+        assert univ_cur.field("data")?.index(0)?.field("ent")?.field("provider")?.as_str()? == "Typo3Portal"
     }
 }

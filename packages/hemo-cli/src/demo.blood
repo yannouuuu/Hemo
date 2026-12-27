@@ -190,6 +190,9 @@ priv fn execute(options: CliOptions) -> str needs { std.sys.Fs } fails { hemo.co
     if options.command is .Help {
         return provide { hemo.core.I18n.Catalog(options.locale) } { render_help() }
     }
+    if options.command is .Universities {
+        return render_universities_json(options)
+    }
     let table = build_mock_http(
         options.fixtures_dir,
         options.semester_id,
@@ -471,6 +474,18 @@ priv fn dispatch_moodle_command(
             format_envelope_with("moodle", "announcements", status_key, data, options.include_logs, options.compact)
         }
         _ => fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "moodle")
+    }
+}
+
+priv fn render_universities_json(options: CliOptions) -> str {
+    let list = hemo.directory.search(options.university)
+    provide {
+        hemo.core.Clock.Fixed(0),
+        hemo.core.Cache.Memory(),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(options.locale),
+    } {
+        format_envelope("directory", "universities", list, options.include_logs, options.compact)
     }
 }
 

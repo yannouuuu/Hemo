@@ -21,7 +21,6 @@ priv fn execute_live(
     std.sys.Dns,
     std.tasks.Tasks,
 } fails { hemo.core.Error } {
-    let base_url = resolve_live_url(options)?
     let jar = init_cookie_jar()?
     defer Shared.release_mutex(move jar)
     let (cookie_dir, cookie_file) = create_cookie_session_file()?
@@ -40,12 +39,11 @@ priv fn execute_live(
         hemo.core.I18n.Catalog(options.locale),
     } {
         if is_scodoc_command(options.command) {
-            run_live_scodoc_session(hemo.scodoc.Config { base_url }, options)?
+            run_live_scodoc_session(resolve_live_scodoc_config(options)?, options)?
         } else if is_ent_command(options.command) {
-            let provider = resolve_ent_provider(options)?
-            run_live_ent_session(hemo.ent.Config { base_url, provider }, options)?
+            run_live_ent_session(resolve_live_ent_config(options)?, options)?
         } else {
-            run_live_moodle_session(hemo.moodle.Config { base_url }, options)?
+            run_live_moodle_session(resolve_live_moodle_config(options)?, options)?
         }
     }
 }
@@ -321,6 +319,88 @@ priv fn run_live_ent_session(
     fail hemo.core.Error.auth_required("set HEMO_CAS_USER + HEMO_CAS_PASS or HEMO_ENT_COOKIE")
 }
 
+priv fn resolve_live_ent_config(
+    options: CliOptions,
+) -> hemo.ent.Config needs { std.sys.Env } fails { hemo.core.Error } {
+    let override_provider = resolve_ent_provider(options)?
+    if !options.base_url.is_empty() {
+        return hemo.ent.Config { base_url: options.base_url.clone(), provider: override_provider }
+    }
+    if resolve_university_opt(options)? is .Some(univ) {
+        let cfg = univ.ent_config()?
+        let provider = if !(override_provider is .Auto) { override_provider } else { cfg.provider }
+        return hemo.ent.Config {
+            base_url: cfg.base_url,
+            provider,
+            paths: cfg.paths,
+            service_id: cfg.service_id,
+            cache_ttl_ms: cfg.cache_ttl_ms,
+        }
+    }
+    if std.sys.Env.var("HEMO_ENT_URL") is .Some(env_url) && !env_url.is_empty() {
+        return hemo.ent.Config { base_url: env_url, provider: override_provider }
+    }
+    fail hemo.core.Error.invalid_input(
+        .ErrorInvalidArgument,
+        "--university <id>, --url, or HEMO_ENT_URL is required with --live",
+    )
+}
+
+priv fn resolve_live_moodle_config(
+    options: CliOptions,
+) -> hemo.moodle.Config needs { std.sys.Env } fails { hemo.core.Error } {
+    if !options.base_url.is_empty() {
+        return hemo.moodle.Config { base_url: options.base_url.clone() }
+    }
+    if resolve_university_opt(options)? is .Some(univ) {
+        return univ.moodle_config()?
+    }
+    if std.sys.Env.var("HEMO_MOODLE_URL") is .Some(env_url) && !env_url.is_empty() {
+        return hemo.moodle.Config { base_url: env_url }
+    }
+    fail hemo.core.Error.invalid_input(
+        .ErrorInvalidArgument,
+        "--university <id>, --url, or HEMO_MOODLE_URL is required with --live",
+    )
+}
+
+priv fn resolve_live_scodoc_config(
+    options: CliOptions,
+) -> hemo.scodoc.Config needs { std.sys.Env } fails { hemo.core.Error } {
+    if !options.base_url.is_empty() {
+        return hemo.scodoc.Config { base_url: options.base_url.clone() }
+    }
+    if resolve_university_opt(options)? is .Some(univ) {
+        let unit = if !options.unit.is_empty() {
+            options.unit.clone()
+        } else {
+            std.sys.Env.var("HEMO_SCODOC_UNIT") ?? ""
+        }
+        return univ.scodoc_config(unit)?
+    }
+    if std.sys.Env.var("HEMO_SCODOC_URL") is .Some(env_url) && !env_url.is_empty() {
+        return hemo.scodoc.Config { base_url: env_url }
+    }
+    fail hemo.core.Error.invalid_input(
+        .ErrorInvalidArgument,
+        "--university <id>, --url, or HEMO_SCODOC_URL is required with --live",
+    )
+}
+
+priv fn resolve_university_opt(
+    options: CliOptions,
+) -> Option<hemo.directory.University> needs { std.sys.Env } fails { hemo.core.Error } {
+    let raw = if !options.university.is_empty() {
+        options.university.clone()
+    } else {
+        std.sys.Env.var("HEMO_UNIVERSITY") ?? ""
+    }
+    if raw.is_empty() {
+        return .None
+    }
+    .Some(hemo.directory.resolve(raw)?)
+}
+
 priv fn resolve_ent_provider(
     options: CliOptions,
 ) -> hemo.ent.ProviderKind needs { std.sys.Env } fails { hemo.core.Error } {
@@ -331,21 +411,4 @@ priv fn resolve_ent_provider(
         return hemo.ent.ProviderKind.from_str(raw)?
     }
     .Auto
-}
-
-priv fn resolve_live_url(options: CliOptions) -> str needs { std.sys.Env } fails { hemo.core.Error } {
-    if !options.base_url.is_empty() {
-        return options.base_url.clone()
-    }
-    let env_name = if is_scodoc_command(options.command) {
-        "HEMO_SCODOC_URL"
-    } else if is_ent_command(options.command) {
-        "HEMO_ENT_URL"
-    } else {
-        "HEMO_MOODLE_URL"
-    }
-    if std.sys.Env.var(env_name) is .Some(env_url) && !env_url.is_empty() {
-        return env_url
-    }
-    fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, "--url or ${env_name} is required with --live")
 }

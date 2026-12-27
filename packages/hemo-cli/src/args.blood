@@ -6,6 +6,7 @@ namespace hemo.cli
 priv enum Command {
     Help
     Demo
+    Universities
     ScodocProbe
     ScodocInit
     ScodocSemesters
@@ -35,6 +36,8 @@ priv struct CliOptions {
     locale: hemo.core.Locale
     live: bool
     base_url: str
+    university: str
+    unit: str
     ent_provider: hemo.ent.ProviderKind
     fixtures_dir: str
     semester_id: str
@@ -48,6 +51,8 @@ priv struct ArgParseState {
     locale: hemo.core.Locale
     live: bool = false
     base_url: str = ""
+    university: str = ""
+    unit: str = ""
     ent_provider: hemo.ent.ProviderKind = .Auto
     fixtures_dir: str = "fixtures"
     semester_id: str = ""
@@ -71,11 +76,18 @@ priv fn parse_args(
         i += consume_token(args, i, mut state)?
     }
     let command = if state.show_help { Command.Help } else { resolve_command(state.positionals)? }
+    let university = if command is .Universities && state.university.is_empty() && state.positionals.len() > 1 {
+        state.positionals[1].clone()
+    } else {
+        state.university
+    }
     CliOptions {
         command,
         locale: state.locale,
         live: state.live,
         base_url: state.base_url,
+        university,
+        unit: state.unit,
         ent_provider: state.ent_provider,
         fixtures_dir: state.fixtures_dir,
         semester_id: state.semester_id,
@@ -109,8 +121,8 @@ priv fn render_help() -> str needs { hemo.core.I18n } {
     let header = hemo.core.I18n.translate(.CliUsageHeader)
     let cmd_label = hemo.core.I18n.translate(.CliUsageCommands)
     let flags = hemo.core.I18n.translate(.CliUsageFlags)
-    let services = "demo | scodoc <probe|init|semesters|bulletin|absences|histograms> | moodle <public-config|site-info|courses|contents|assignments|files|announcements> | ent <probe|dashboard|apps|news|courses|tasks|bookmarks|spaces|preferences>"
-    "${banner}\n${note}\n\n${header}\n${cmd_label}: ${services}\n${flags}  --provider <auto|typo3>  --semester <id>  --course <id>\n"
+    let services = "demo | universities [query] | scodoc <probe|init|semesters|bulletin|absences|histograms> | moodle <public-config|site-info|courses|contents|assignments|files|announcements> | ent <probe|dashboard|apps|news|courses|tasks|bookmarks|spaces|preferences>"
+    "${banner}\n${note}\n\n${header}\n${cmd_label}: ${services}\n${flags}  -u/--university <id>  --unit <id>  --provider <auto|typo3>  --semester <id>  --course <id>\n"
 }
 
 priv fn consume_token(
@@ -155,6 +167,10 @@ priv fn apply_value_flag(
     let flag = args[index]
     if flag == "--url" {
         state.base_url = next_value(args, index, flag)?
+    } else if flag == "--university" || flag == "-u" {
+        state.university = next_value(args, index, flag)?
+    } else if flag == "--unit" {
+        state.unit = next_value(args, index, flag)?
     } else if flag == "--provider" {
         state.ent_provider = hemo.ent.ProviderKind.from_str(next_value(args, index, flag)?)?
     } else if flag == "--lang" {
@@ -202,6 +218,9 @@ priv fn resolve_command(positionals: Vec<str>) -> Command fails { hemo.core.Erro
             fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, positionals[1])
         }
         return .Demo
+    }
+    if first == "universities" || first == "univs" {
+        return .Universities
     }
     if first == "scodoc" {
         return resolve_scodoc_command(positionals)?

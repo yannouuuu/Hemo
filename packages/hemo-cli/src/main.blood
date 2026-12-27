@@ -51,7 +51,7 @@ pub fn main() -> u8 needs {
     }
 
     let active_locale = options.locale
-    let is_live = options.live && !(options.command is .Help)
+    let is_live = options.live && !(options.command is .Help) && !(options.command is .Universities)
     try {
         let output = if is_live {
             provide { std.tasks.PoolTasks } {
