@@ -27,33 +27,15 @@ pub fn parse_semesters(raw_json: str) -> Vec<SemesterSummary> fails { hemo.core.
 pub fn parse_bulletin(raw_json: str) -> Bulletin fails { hemo.core.Error } {
     let doc = parse_doc(raw_json)?
     let root = doc.root()
-    let semester_id = require_str(root, "formsemestre_id")?
-    let semester_label = require_str(root, "semestre_titre")?
-
     let student_node = require_field(root, "etudiant")?
-    let student_alias = require_str(student_node, "alias")?
-
     let note_node = require_field(root, "note")?
-    let overall_average = optional_grade_field(note_node, "value")?
-    let rank = parse_inline_rank(note_node)?
-
-    let ues_node = require_field(root, "ues")?
-    if !ues_node.is_array() {
-        fail hemo.core.Error.parse("expected 'ues' array")
-    }
-    let units: Vec<TeachingUnit> = []
-    let ue_it = ues_node.elems()
-    while ue_it.next(ues_node) is .Some(ue_node) {
-        units.push(parse_unit(ue_node)?)
-    }
-
     Bulletin {
-        semester_id,
-        semester_label,
-        student_alias,
-        overall_average,
-        rank,
-        units,
+        semester_id: require_str(root, "formsemestre_id")?,
+        semester_label: require_str(root, "semestre_titre")?,
+        student_alias: require_str(student_node, "alias")?,
+        overall_average: optional_grade_field(note_node, "value")?,
+        rank: parse_inline_rank(note_node)?,
+        units: parse_units(require_field(root, "ues")?)?,
     }
 }
 
@@ -61,36 +43,52 @@ pub fn parse_bulletin(raw_json: str) -> Bulletin fails { hemo.core.Error } {
 pub fn parse_absences(raw_json: str) -> AbsenceReport fails { hemo.core.Error } {
     let doc = parse_doc(raw_json)?
     let root = doc.root()
-    let semester_id = require_str(root, "formsemestre_id")?
     let list_node = require_field(root, "absences")?
     if !list_node.is_array() {
         fail hemo.core.Error.parse("expected 'absences' array")
     }
-
     let items: Vec<Absence> = []
     let total_minutes: u32 = 0
     let unjustified_minutes: u32 = 0
-
     let it = list_node.elems()
     while it.next(list_node) is .Some(node) {
-        let duration = require_u32(node, "duree_minutes")?
-        let status = parse_absence_status(require_str(node, "statut")?)?
-        total_minutes += duration
-        if status is .Unjustified {
-            unjustified_minutes += duration
+        let absence = parse_absence_item(node)?
+        total_minutes += absence.duration_minutes
+        if absence.status is .Unjustified {
+            unjustified_minutes += absence.duration_minutes
         }
-        items.push(Absence {
-            id: require_str(node, "id")?,
-            date_iso: require_str(node, "date")?,
-            start_time: require_str(node, "debut")?,
-            end_time: require_str(node, "fin")?,
-            duration_minutes: duration,
-            module_code: require_str(node, "module")?,
-            status,
-        })
+        items.push(move absence)
     }
+    AbsenceReport {
+        semester_id: require_str(root, "formsemestre_id")?,
+        total_minutes,
+        unjustified_minutes,
+        items,
+    }
+}
 
-    AbsenceReport { semester_id, total_minutes, unjustified_minutes, items }
+priv fn parse_units(ues_node: std.json.DocNode) -> Vec<TeachingUnit> fails { hemo.core.Error } {
+    if !ues_node.is_array() {
+        fail hemo.core.Error.parse("expected 'ues' array")
+    }
+    let units: Vec<TeachingUnit> = []
+    let it = ues_node.elems()
+    while it.next(ues_node) is .Some(ue_node) {
+        units.push(parse_unit(ue_node)?)
+    }
+    units
+}
+
+priv fn parse_absence_item(node: std.json.DocNode) -> Absence fails { hemo.core.Error } {
+    Absence {
+        id: require_str(node, "id")?,
+        date_iso: require_str(node, "date")?,
+        start_time: require_str(node, "debut")?,
+        end_time: require_str(node, "fin")?,
+        duration_minutes: require_u32(node, "duree_minutes")?,
+        module_code: require_str(node, "module")?,
+        status: parse_absence_status(require_str(node, "statut")?)?,
+    }
 }
 
 // ---------------------------------------------------------------------------
