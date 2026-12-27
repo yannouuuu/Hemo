@@ -1,6 +1,6 @@
 /// Generic Central Authentication Service (CAS) session negotiation helpers.
-/// Kept completely service-agnostic so ScoDoc, Moodle, or future university
-/// modules can share the same ticket flow without vendor coupling.
+/// Kept completely service-agnostic so any university service module can share
+/// the same ticket flow without vendor coupling.
 namespace hemo.core
 
 /// Endpoints and TTL settings for a CAS ticket exchange.

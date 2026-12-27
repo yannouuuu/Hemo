@@ -29,8 +29,8 @@ priv fn translate_en(key: MessageKey) -> str {
         .CliBanner => "hemo — modular effect-driven university API toolkit"
         .CliExperimentalWarning => "Experimental lab project using synthetic mock handlers only. Do not use with real credentials or production traffic."
         .CliUsageHeader => "Usage: hemo <command> [options]"
-        .CliUsageCommands => "Commands: demo | scodoc <semesters|bulletin|absences> | moodle <courses|assignments|files|announcements>"
-        .CliUsageFlags => "Options: --lang <en|fr>  --fixtures <dir>  --semester <id>  --course <id>  --logs  --compact  -h/--help"
+        .CliUsageCommands => "Commands"
+        .CliUsageFlags => "Options: --lang <en|fr>  --fixtures <dir>  --logs  --compact  -h/--help"
         .CliDemoComplete => "Mock demo completed with zero real network calls"
     }
 }

@@ -96,9 +96,10 @@ priv fn render_help() -> str needs { hemo.core.I18n } {
     let banner = hemo.core.I18n.translate(.CliBanner)
     let warning = hemo.core.I18n.translate(.CliExperimentalWarning)
     let header = hemo.core.I18n.translate(.CliUsageHeader)
-    let commands = hemo.core.I18n.translate(.CliUsageCommands)
+    let cmd_label = hemo.core.I18n.translate(.CliUsageCommands)
     let flags = hemo.core.I18n.translate(.CliUsageFlags)
-    "${banner}\n\n[!] ${warning}\n\n${header}\n${commands}\n${flags}\n"
+    let services = "demo | scodoc <semesters|bulletin|absences> | moodle <courses|assignments|files|announcements>"
+    "${banner}\n\n[!] ${warning}\n\n${header}\n${cmd_label}: ${services}\n${flags}  --semester <id>  --course <id>\n"
 }
 
 priv fn next_value(args: Vec<str>, index: u64, flag: str) -> str fails { hemo.core.Error } {
