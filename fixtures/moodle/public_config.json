@@ -1,0 +1,19 @@
+[
+  {
+    "error": false,
+    "data": {
+      "wwwroot": "https://moodle.mock.local",
+      "httpswwwroot": "https://moodle.mock.local",
+      "sitename": "Université de l'Exemple — Moodle",
+      "enablewebservices": 1,
+      "enablemobilewebservice": 0,
+      "lang": "fr",
+      "identityproviders": [
+        {
+          "name": "Utilisateurs Université de l'Exemple",
+          "url": "https://moodle.mock.local/login/index.php?authCAS=CAS"
+        }
+      ]
+    }
+  }
+]

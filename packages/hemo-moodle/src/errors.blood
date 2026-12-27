@@ -23,6 +23,7 @@ pub fn map_error(code: str, message: str) -> hemo.core.Error {
     if code == "invalidtoken"
         || code == "expiredtoken"
         || code == "requireloginerror"
+        || code == "servicerequireslogin"
         || code == "webservice_invalid_token"
     {
         hemo.core.Error.auth_expired(detail)

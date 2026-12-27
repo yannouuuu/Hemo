@@ -6,6 +6,12 @@ namespace hemo.moodle
 // Deterministic URL builders (shared with mock tables and tests)
 // ---------------------------------------------------------------------------
 
+/// Endpoint URL for unauthenticated `tool_mobile_get_public_config` discovery.
+pub fn public_config_url(config: Config) -> str {
+    let base = strip_trailing_slash(config.base_url)
+    "${base}/lib/ajax/service.php?info=tool_mobile_get_public_config"
+}
+
 /// Endpoint URL for `core_webservice_get_site_info`.
 pub fn site_info_url(config: Config) -> str {
     QueryBuilder.new("core_webservice_get_site_info").build_url(config)
@@ -56,6 +62,36 @@ pub fn rest_url(config: Config, wsfunction: str, query_suffix: str) -> str {
 // Effect-driven client operations
 // ---------------------------------------------------------------------------
 
+/// Fetches public Moodle site metadata and SSO/Web Services configuration
+/// (`tool_mobile_get_public_config`). Works without authentication.
+pub fn get_public_config(
+    config: Config,
+) -> PublicConfig needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let url = public_config_url(config)
+    let key = "moodle:public_config:${config.base_url}"
+    let now = hemo.core.Clock.now_ms()
+    if hemo.core.Cache.get(key) is .Some(entry) && !entry.is_expired(now) {
+        hemo.core.log_info(.LogCacheHit, key)
+        return parse_public_config(entry.value)?
+    }
+    hemo.core.log_info(.LogServiceFetch, url)
+    let body = ajax_request_body("tool_mobile_get_public_config", "{}")?
+    let req = hemo.core.HttpRequest.post(url, body)
+        .with_header("Content-Type", "application/json")
+    let resp = hemo.core.send_with_retry(req)?
+    hemo.core.Cache.put(key, resp.body, config.cache_ttl_ms)
+    let parsed = parse_public_config(resp.body)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    parsed
+}
+
 /// Fetches basic authenticated profile and Moodle site metadata
 /// (`core_webservice_get_site_info`).
 pub fn get_site_info(
@@ -76,8 +112,10 @@ pub fn get_site_info(
     user
 }
 
-/// Lists enrolled courses for the active user (`core_enrol_get_users_courses`).
-/// Automatically resolves `userid` via `get_site_info` (reusing the cache).
+/// Lists enrolled courses for the active user.
+/// - In `.Rest` mode: calls `core_enrol_get_users_courses` using cached `userid`.
+/// - In `.Ajax` mode: calls `core_course_get_enrolled_courses_by_timeline_classification`
+///   through `lib/ajax/service.php` (works on CAS web sessions when mobile tokens are disabled).
 pub fn get_courses(
     config: Config,
 ) -> Vec<Course> needs {
@@ -89,13 +127,29 @@ pub fn get_courses(
     hemo.core.Logger,
     hemo.core.I18n,
 } fails { hemo.core.Error } {
-    let user = get_site_info(config)?
-    let url = courses_url(config, user.id)
-    let key = "moodle:courses:${user.id}"
-    let raw = fetch_ws(config, key, url)?
-    let courses = parse_courses(raw)?
-    hemo.core.log_info(.LogServiceParsed, key)
-    courses
+    match config.transport {
+        .Rest => {
+            let user = get_site_info(config)?
+            let url = courses_url(config, user.id)
+            let key = "moodle:courses:${user.id}"
+            let raw = fetch_ws(config, key, url)?
+            let courses = parse_courses(raw)?
+            hemo.core.log_info(.LogServiceParsed, key)
+            courses
+        }
+        .Ajax => {
+            let method = "core_course_get_enrolled_courses_by_timeline_classification"
+            let raw = fetch_ajax(
+                config,
+                "moodle:ajax:courses",
+                method,
+                r#"{"classification":"all","limit":0,"offset":0}"#,
+            )?
+            let courses = parse_courses(raw)?
+            hemo.core.log_info(.LogServiceParsed, "moodle:ajax:courses")
+            courses
+        }
+    }
 }
 
 /// Fetches structured sections, modules, and attachments for `course_id`
@@ -209,6 +263,37 @@ priv fn fetch_ws(
         url,
         config.cache_ttl_ms,
     )?
+}
+
+priv fn fetch_ajax(
+    config: Config,
+    cache_key: str,
+    method_name: str,
+    args_json: str,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let now = hemo.core.Clock.now_ms()
+    if hemo.core.Cache.get(cache_key) is .Some(entry) && !entry.is_expired(now) {
+        hemo.core.log_info(.LogCacheHit, cache_key)
+        return entry.value
+    }
+    hemo.core.log_info(.LogCacheMiss, cache_key)
+    let url = ajax_url(config, method_name)
+    hemo.core.log_info(.LogServiceFetch, url)
+    let body = ajax_request_body(method_name, args_json)?
+    let req = hemo.core.HttpRequest.post(url, body)
+        .with_header("Content-Type", "application/json")
+    let resp = hemo.core.send_with_retry(req)?
+    let data_json = unwrap_ajax_data(resp.body)?
+    hemo.core.Cache.put(cache_key, data_json, config.cache_ttl_ms)
+    hemo.core.log_info(.LogCacheStore, cache_key)
+    data_json
 }
 
 priv fn assignments_cache_key(course_ids: [u64]) -> str {

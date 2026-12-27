@@ -21,28 +21,42 @@ pub fn parse_site_info(raw_json: str) -> MoodleUser fails { hemo.core.Error } {
     }
 }
 
-/// Parses `core_enrol_get_users_courses` JSON into `Vec<Course>`.
+/// Parses `core_enrol_get_users_courses` (REST array) or
+/// `core_course_get_enrolled_courses_by_timeline_classification` (AJAX object
+/// `{"courses": [...]}`) into `Vec<Course>`.
 pub fn parse_courses(raw_json: str) -> Vec<Course> fails { hemo.core.Error } {
     let doc = parse_doc(raw_json)?
     let root = doc.root()
     check_exception(root)?
-    if !root.is_array() {
-        fail hemo.core.Error.parse("expected Moodle courses JSON array")
+    let list = if root.is_array() {
+        root
+    } else if root.get("courses") is .Some(courses_node) && courses_node.is_array() {
+        courses_node
+    } else {
+        fail hemo.core.Error.parse("expected Moodle courses JSON array or 'courses' wrapper")
     }
 
     let out: Vec<Course> = []
-    let it = root.elems()
-    while it.next(root) is .Some(node) {
+    let it = list.elems()
+    while it.next(list) is .Some(node) {
+        let category = opt_str(node, "categoryname") ?? (opt_str(node, "coursecategory") ?? "")
+        let visible = if node.get("visible") is .Some(_) {
+            parse_moodle_bool(node, "visible")?
+        } else if node.get("hidden") is .Some(_) {
+            !parse_moodle_bool(node, "hidden")?
+        } else {
+            true
+        }
         out.push(Course {
             id: require_u64(node, "id")?,
             short_name: require_str(node, "shortname")?,
             full_name: require_str(node, "fullname")?,
-            category: opt_str(node, "categoryname") ?? "",
+            category,
             summary: opt_str(node, "summary") ?? "",
             start_timestamp: opt_nonzero_u64(node, "startdate"),
             end_timestamp: opt_nonzero_u64(node, "enddate"),
             progress_percent: parse_optional_percent(node, "progress")?,
-            visible: parse_moodle_bool(node, "visible")?,
+            visible,
         })
     }
     out

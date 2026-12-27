@@ -295,3 +295,48 @@ test "client surfaces HTTP-200 invalidtoken payload as localized AuthExpired err
         }
     }
 }
+
+test "parse_public_config and AJAX transport mode unwrap Moodle batch responses" {
+    let raw_pub = r#"[{"error":false,"data":{"wwwroot":"https://moodle.mock.local","sitename":"Université Exemple","enablewebservices":1,"enablemobilewebservice":0,"lang":"fr","identityproviders":[{"name":"CAS","url":"https://moodle.mock.local/login/index.php?authCAS=CAS"}]}}]"#
+    let pub_cfg = parse_public_config(raw_pub)?
+    assert pub_cfg.site_name == "Université Exemple"
+    assert pub_cfg.enable_webservices
+    assert !pub_cfg.enable_mobile_webservice
+    assert pub_cfg.cas_login_url == .Some("https://moodle.mock.local/login/index.php?authCAS=CAS")
+
+    let ajax_err = r#"[{"error":true,"exception":{"errorcode":"servicerequireslogin","message":"Session expired"}}]"#
+    let unwrapped_err = try unwrap_ajax_data(ajax_err)
+    assert match unwrapped_err {
+        .Err(err) => err.kind == .AuthExpired
+        .Ok(_) => false
+    }
+
+    let config = Config {
+        base_url: "https://moodle.mock.local",
+        transport: .Ajax,
+        sesskey: "sess-123",
+    }
+    let ajax_courses_url = ajax_url(config, "core_course_get_enrolled_courses_by_timeline_classification")
+    let ajax_courses_body = r#"[{"error":false,"data":{"courses":[{"id":101,"shortname":"R3.01","fullname":"Web & API","coursecategory":"S3","progress":75,"hidden":false}],"nextoffset":1}}]"#
+    let table = hemo.core.MockHttpTable.new()
+        .with_ok(public_config_url(config), raw_pub)
+        .with_ok(ajax_courses_url, ajax_courses_body)
+    let auth = sample_auth()
+
+    provide {
+        hemo.core.Http.Mock(move table),
+        hemo.core.Auth.Memory(move auth),
+        hemo.core.Clock.Fixed(1_000),
+        hemo.core.Cache.Memory(),
+        hemo.core.Retry.Immediate(hemo.core.RetryPolicy {}),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.En),
+    } {
+        let info = get_public_config(config)?
+        assert info.lang == "fr"
+        let courses = get_courses(config)?
+        assert courses.len() == 1
+        assert courses[0].category == "S3"
+        assert courses[0].visible
+    }
+}

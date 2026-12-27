@@ -3,6 +3,27 @@
 /// HTTP-200 JSON exceptions).
 namespace hemo.moodle
 
+/// Public unauthenticated Moodle instance capabilities returned by
+/// `tool_mobile_get_public_config` (works on any Moodle server without auth).
+@derive(Eq, Show, std.Json)
+pub struct PublicConfig {
+    pub site_name: str
+    pub wwwroot: str
+    pub lang: str
+    pub enable_webservices: bool
+    pub enable_mobile_webservice: bool
+    pub cas_login_url: Option<str> = .None
+}
+
+/// Transport protocol used by `hemo.moodle` client operations.
+/// - `Rest`: standard `webservice/rest/server.php?wsfunction=...` (wstoken)
+/// - `Ajax`: authenticated web session `lib/ajax/service.php?sesskey=...` (CAS cookie)
+@derive(Copy, Eq, Show, std.Json)
+pub enum TransportMode {
+    Rest
+    Ajax
+}
+
 /// Basic authenticated profile and Moodle instance metadata from
 /// `core_webservice_get_site_info`.
 @derive(Eq, Show, std.Json)
@@ -122,4 +143,6 @@ pub struct Config {
     pub base_url: str
     pub service_id: str = "moodle"
     pub cache_ttl_ms: u64 = 300_000
+    pub transport: TransportMode = .Rest
+    pub sesskey: str = ""
 }
