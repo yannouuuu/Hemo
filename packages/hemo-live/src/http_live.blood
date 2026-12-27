@@ -1,0 +1,102 @@
+/// Live 100% Blood transport layers implementing `hemo.core` algebraic effects
+/// (`Http`, `Clock`, `Retry`, `Auth`) over Blood's first-party `http` + TLS 1.3
+/// client, CookieJar, and redirect middleware.
+namespace hemo.live
+
+/// Translates `hemo.core.Http` calls into Blood's `http.Client` effect.
+/// Compose with `http.Client.Live`, `http.Client.Cookies`, `http.Client.Redirects`,
+/// and `http.Client.Decompress` at the application root.
+pub layer Http.Live: hemo.core.Http needs { http.Client } {
+    fn send(request: hemo.core.HttpRequest) -> hemo.core.HttpResponse fails { hemo.core.Error } {
+        let client_req = to_client_request(request)?
+        let response = try {
+            http.Client.execute(client_req)?
+        } catch {
+            err => fail hemo.core.Error.transport(err.describe())
+        }
+        from_client_response(response)
+    }
+}
+
+/// Live wall-clock milliseconds adapter over `std.sys.Clock`.
+pub layer Clock.Live: hemo.core.Clock needs { std.sys.Clock } {
+    fn now_ms() -> u64 {
+        std.sys.Clock.now() / 1_000_000
+    }
+}
+
+/// Live retry layer honoring `policy` (non-blocking backoff hook; callers may
+/// wrap with custom scheduling if desired).
+pub layer Retry.Live(policy: hemo.core.RetryPolicy): hemo.core.Retry {
+    fn policy() -> hemo.core.RetryPolicy { policy }
+
+    fn wait(attempt: u32, delay_ms: u64) {
+        let _ = attempt
+        let _ = delay_ms
+    }
+}
+
+/// Static single-session `hemo.core.Auth` layer for token or cookie sessions.
+pub layer Auth.Static(move session: hemo.core.AuthSession): hemo.core.Auth {
+    fn session(service_id: str) -> hemo.core.AuthSession fails { hemo.core.Error } {
+        let _ = service_id
+        session.clone()
+    }
+
+    fn invalidate(service_id: str) {
+        let _ = service_id
+    }
+}
+
+/// Anonymous `hemo.core.Auth` layer used for public unauthenticated endpoints.
+pub layer Auth.Anonymous: hemo.core.Auth {
+    fn session(service_id: str) -> hemo.core.AuthSession fails { hemo.core.Error } {
+        hemo.core.AuthSession {
+            service_id: service_id.clone(),
+            kind: .CookieJar,
+            token: "",
+            expires_at_ms: std.u64.MAX,
+        }
+    }
+
+    fn invalidate(service_id: str) {
+        let _ = service_id
+    }
+}
+
+priv fn to_client_request(
+    request: hemo.core.HttpRequest,
+) -> http.ClientRequest fails { hemo.core.Error } {
+    let base = match request.method {
+        .Get => http.ClientRequest.get(request.url)
+        .Post => http.ClientRequest.post(request.url).with_text_body(request.body)
+    }
+    let out = base
+    for h in request.headers {
+        // Skip empty auth headers when running unauthenticated public queries.
+        if h.value.is_empty() {
+            continue
+        }
+        out = try {
+            out.with_header(h.name, h.value)?
+        } catch {
+            err => fail hemo.core.Error.transport("invalid header ${h.name}: ${err}")
+        }
+    }
+    out
+}
+
+priv fn from_client_response(response: http.ClientResponse) -> hemo.core.HttpResponse {
+    let headers: Vec<hemo.core.Header> = []
+    let entries = response.headers.entries()
+    for e in entries {
+        let val = std.text.from_utf8_lossy(e.value)
+        headers.push(hemo.core.Header { name: e.name.clone(), value: val })
+    }
+    let body = std.text.from_utf8_lossy(response.body)
+    hemo.core.HttpResponse {
+        status: response.status,
+        headers,
+        body,
+    }
+}

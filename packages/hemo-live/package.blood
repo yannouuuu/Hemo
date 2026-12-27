@@ -1,0 +1,8 @@
+Package {
+    name: "hemo-live"
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    deps: [
+        Dep { name: "hemo-core", source: .Path { path: "../hemo-core" }, caps: [] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

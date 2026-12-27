@@ -1,0 +1,169 @@
+/// Pure Apereo CAS HTML form extraction and live CAS SSO login flow over
+/// `hemo.core.Http` (backed by Blood's `http.Client.Cookies` + `Redirects`).
+namespace hemo.live
+
+/// Extracts the `value` attribute of an HTML `<input>` whose `name` matches
+/// `target_name` (such as Apereo CAS's hidden `execution` token).
+pub fn extract_hidden_input(html: str, target_name: str) -> Option<str> {
+    let name_dq = "name=\"${target_name}\""
+    let name_sq = "name='${target_name}'"
+    let pos = find_first(html, name_dq) ?? (find_first(html, name_sq) ?? std.u64.MAX)
+    if pos == std.u64.MAX {
+        return .None
+    }
+
+    // Locate the enclosing `<input ...>` tag boundaries around `pos`.
+    let tag_start = rfind_byte(html, pos, '<') ?? 0
+    let tag_end = find_byte_from(html, pos, '>') ?? html.len()
+    if tag_end <= tag_start {
+        return .None
+    }
+    let tag: view str = html[tag_start..tag_end]
+    extract_attr_value(tag, "value")
+}
+
+/// Extracts Moodle's JavaScript `"sesskey":"..."` token from an authenticated
+/// Moodle HTML page after CAS login redirects back to Moodle.
+pub fn extract_moodle_sesskey(html: str) -> Option<str> {
+    let marker = "\"sesskey\":\""
+    let start = try {
+        html.find(marker)?
+    } catch {
+        NotFound { .. } => return .None
+    }
+    let val_start = start + marker.len()
+    let val_end = find_byte_from(html, val_start, '"') ?? html.len()
+    if val_end <= val_start {
+        return .None
+    }
+    let token: view str = html[val_start..val_end]
+    .Some(token.to_owned())
+}
+
+/// Builds an application/x-www-form-urlencoded POST body for Apereo CAS login.
+pub fn build_cas_post_body(username: str, password: str, execution: str) -> str {
+    let u = percent_encode_form(username)
+    let p = percent_encode_form(password)
+    let e = percent_encode_form(execution)
+    "username=${u}&password=${p}&execution=${e}&_eventId=submit"
+}
+
+/// Performs an Apereo CAS SSO login for a target service URL via `hemo.core.Http`
+/// (with cookies & redirects active in the enclosing `provide` stack) and returns
+/// the landed HTML body. Credentials are never logged or stored.
+pub fn perform_cas_login(
+    cas_login_url: str,
+    username: str,
+    password: str,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Logger,
+    hemo.core.Clock,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    hemo.core.log_info(.LogCasNegotiating, cas_login_url)
+    let get_resp = hemo.core.Http.send(hemo.core.HttpRequest.get(cas_login_url))?
+    if !get_resp.is_ok() {
+        fail hemo.core.Error.cas_rejected("CAS login page HTTP ${get_resp.status}")
+    }
+    let .Some(execution) = extract_hidden_input(get_resp.body, "execution") else {
+        fail hemo.core.Error.cas_rejected("missing CAS execution token")
+    }
+    let body = build_cas_post_body(username, password, execution)
+    let post_req = hemo.core.HttpRequest.post(cas_login_url, body)
+        .with_header("Content-Type", "application/x-www-form-urlencoded")
+    let post_resp = hemo.core.Http.send(post_req)?
+    if !post_resp.is_ok() {
+        fail hemo.core.Error.cas_rejected("CAS login submit HTTP ${post_resp.status}")
+    }
+    hemo.core.log_info(.LogCasValidated, cas_login_url)
+    post_resp.body
+}
+
+/// Percent-encodes a form field value according to RFC 3986.
+pub fn percent_encode_form(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if is_unreserved(b) {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex_digit((b >> 4) & 0x0f))
+            out.push_byte(hex_digit(b & 0x0f))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+priv fn find_first(haystack: str, needle: str) -> Option<u64> {
+    try {
+        .Some(haystack.find(needle)?)
+    } catch {
+        NotFound { .. } => .None
+    }
+}
+
+priv fn rfind_byte(text: str, from: u64, target: u8) -> Option<u64> {
+    let i = if from >= text.len() { text.len() } else { from }
+    while i > 0 {
+        i -= 1
+        if text.byte(i) == target {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn find_byte_from(text: str, from: u64, target: u8) -> Option<u64> {
+    let i = from
+    while i < text.len() {
+        if text.byte(i) == target {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn extract_attr_value(tag: str, attr: str) -> Option<str> {
+    let dq = "${attr}=\""
+    if find_first(tag, dq) is .Some(pos) {
+        let start = pos + dq.len()
+        if find_byte_from(tag, start, '"') is .Some(end) {
+            let slice: view str = tag[start..end]
+            return .Some(slice.to_owned())
+        }
+    }
+    let sq = "${attr}='"
+    if find_first(tag, sq) is .Some(pos) {
+        let start = pos + sq.len()
+        if find_byte_from(tag, start, '\'') is .Some(end) {
+            let slice: view str = tag[start..end]
+            return .Some(slice.to_owned())
+        }
+    }
+    .None
+}
+
+priv fn is_unreserved(b: u8) -> bool {
+    (b >= 'A' && b <= 'Z')
+        || (b >= 'a' && b <= 'z')
+        || (b >= '0' && b <= '9')
+        || b == '-'
+        || b == '_'
+        || b == '.'
+        || b == '~'
+}
+
+priv fn hex_digit(nibble: u8) -> u8 {
+    if nibble < 10 {
+        '0' + nibble
+    } else {
+        'A' + (nibble - 10)
+    }
+}
