@@ -6,9 +6,12 @@ namespace hemo.cli
 priv enum Command {
     Help
     Demo
+    ScodocProbe
+    ScodocInit
     ScodocSemesters
     ScodocBulletin
     ScodocAbsences
+    ScodocHistograms
     MoodlePublicConfig
     MoodleSiteInfo
     MoodleCourses
@@ -36,7 +39,7 @@ priv struct ArgParseState {
     live: bool = false
     base_url: str = ""
     fixtures_dir: str = "fixtures"
-    semester_id: str = "S3"
+    semester_id: str = ""
     course_id: u64 = 101
     course_id_explicit: bool = false
     include_logs: bool = false
@@ -71,6 +74,14 @@ priv fn parse_args(
     }
 }
 
+/// Returns true when `command` targets the ScoDoc_Notes / Passerelle module.
+priv fn is_scodoc_command(command: Command) -> bool {
+    match command {
+        .ScodocProbe | .ScodocInit | .ScodocSemesters | .ScodocBulletin | .ScodocAbsences | .ScodocHistograms => true
+        _ => false
+    }
+}
+
 /// Renders localized CLI usage instructions using `hemo.core.I18n`.
 priv fn render_help() -> str needs { hemo.core.I18n } {
     let banner = hemo.core.I18n.translate(.CliBanner)
@@ -78,7 +89,7 @@ priv fn render_help() -> str needs { hemo.core.I18n } {
     let header = hemo.core.I18n.translate(.CliUsageHeader)
     let cmd_label = hemo.core.I18n.translate(.CliUsageCommands)
     let flags = hemo.core.I18n.translate(.CliUsageFlags)
-    let services = "demo | scodoc <semesters|bulletin|absences> | moodle <public-config|site-info|courses|contents|assignments|files|announcements>"
+    let services = "demo | scodoc <probe|init|semesters|bulletin|absences|histograms> | moodle <public-config|site-info|courses|contents|assignments|files|announcements>"
     "${banner}\n${note}\n\n${header}\n${cmd_label}: ${services}\n${flags}  --semester <id>  --course <id>\n"
 }
 
@@ -184,12 +195,18 @@ priv fn resolve_scodoc_command(positionals: Vec<str>) -> Command fails { hemo.co
         return .ScodocBulletin
     }
     let sub = positionals[1]
-    if sub == "semesters" {
+    if sub == "probe" {
+        .ScodocProbe
+    } else if sub == "init" {
+        .ScodocInit
+    } else if sub == "semesters" {
         .ScodocSemesters
     } else if sub == "bulletin" {
         .ScodocBulletin
     } else if sub == "absences" {
         .ScodocAbsences
+    } else if sub == "histograms" || sub == "histos" {
+        .ScodocHistograms
     } else {
         fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "scodoc $sub")
     }

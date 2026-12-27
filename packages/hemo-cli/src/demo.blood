@@ -14,6 +14,12 @@ priv struct DemoBundle {
     moodle_announcements: Vec<hemo.moodle.Announcement>
 }
 
+@derive(std.Json)
+priv struct ScodocProbeResult {
+    base_url: str
+    auth_redirect_url: Option<str>
+}
+
 priv fn scodoc_config() -> hemo.scodoc.Config {
     hemo.scodoc.Config { base_url: "https://scodoc.mock.local", cache_ttl_ms: 300_000 }
 }
@@ -26,8 +32,8 @@ priv fn build_mock_auth() -> hemo.core.AuthTable {
     hemo.core.AuthTable.new()
         .with_session(hemo.core.AuthSession {
             service_id: "scodoc",
-            kind: .CasTicket,
-            token: "ST-synthetic-scodoc-demo",
+            kind: .CookieJar,
+            token: "PHPSESSID=synthetic-scodoc-demo",
             expires_at_ms: 9_999_999_999_000,
         })
         .with_session(hemo.core.AuthSession {
@@ -45,12 +51,14 @@ priv fn build_mock_http(
 ) -> hemo.core.MockHttpTable needs { std.sys.Fs } fails { hemo.core.Error } {
     let scodoc = scodoc_config()
     let moodle = moodle_config()
+    let scodoc_dir = std.path.join(fixtures_dir, "scodoc")
     let moodle_dir = std.path.join(fixtures_dir, "moodle")
     let site_info_raw = hemo.core.load_fixture(std.path.join(moodle_dir, "site_info.json"))?
     let user = hemo.moodle.parse_site_info(site_info_raw)?
+    let sem_id = if semester_id.is_empty() { "142" } else { semester_id }
 
     let scodoc_table = hemo.core.load_mock_routes(
-        scodoc_fixture_routes(scodoc, std.path.join(fixtures_dir, "scodoc"), semester_id),
+        scodoc_fixture_routes(scodoc, scodoc_dir, sem_id),
     )?
     let moodle_table = hemo.core.load_mock_routes(
         moodle_fixture_routes(moodle, moodle_dir, user.id, course_id),
@@ -67,6 +75,10 @@ priv fn scodoc_fixture_routes(
 ) -> Vec<hemo.core.FixtureRoute> {
     [
         hemo.core.FixtureRoute {
+            url: hemo.scodoc.first_connection_url(scodoc),
+            path: std.path.join(dir, "init.json"),
+        },
+        hemo.core.FixtureRoute {
             url: hemo.scodoc.semesters_url(scodoc),
             path: std.path.join(dir, "semesters.json"),
         },
@@ -75,8 +87,8 @@ priv fn scodoc_fixture_routes(
             path: std.path.join(dir, "bulletin.json"),
         },
         hemo.core.FixtureRoute {
-            url: hemo.scodoc.absences_url(scodoc, semester_id),
-            path: std.path.join(dir, "absences.json"),
+            url: hemo.scodoc.semester_histograms_url(scodoc, semester_id),
+            path: std.path.join(dir, "histograms.json"),
         },
     ]
 }
@@ -157,14 +169,16 @@ priv fn dispatch_mock_command(
     hemo.core.CacheControl,
     hemo.core.LoggerControl,
 } fails { hemo.core.Error } {
-    match options.command {
-        .Help => render_help()
-        .Demo => run_demo_bundle(scodoc, moodle, options)?
-        .ScodocSemesters | .ScodocBulletin | .ScodocAbsences => {
-            dispatch_scodoc_command(scodoc, options)?
-        }
-        _ => dispatch_moodle_command(moodle, options, .CliDemoComplete)?
+    if options.command is .Help {
+        return render_help()
     }
+    if options.command is .Demo {
+        return run_demo_bundle(scodoc, moodle, options)?
+    }
+    if is_scodoc_command(options.command) {
+        return dispatch_scodoc_command(scodoc, options, .CliDemoComplete)?
+    }
+    dispatch_moodle_command(moodle, options, .CliDemoComplete)?
 }
 
 priv fn run_demo_bundle(
@@ -185,13 +199,15 @@ priv fn run_demo_bundle(
     let semesters = hemo.scodoc.list_semesters(scodoc)?
     // Second read proves the `Cache` effect avoids redundant HTTP fetches.
     let _ = hemo.scodoc.list_semesters(scodoc)?
+    let sem_id = resolve_target_semester(scodoc, options.semester_id)?
+    let snap = hemo.scodoc.fetch_snapshot(scodoc, sem_id)?
     let user = hemo.moodle.get_site_info(moodle)?
     let courses = hemo.moodle.get_courses(moodle)?
     let filter: Vec<u64> = [options.course_id]
     let bundle = DemoBundle {
         scodoc_semesters: move semesters,
-        scodoc_bulletin: hemo.scodoc.fetch_bulletin(scodoc, options.semester_id)?,
-        scodoc_absences: hemo.scodoc.fetch_absences(scodoc, options.semester_id)?,
+        scodoc_bulletin: snap.bulletin,
+        scodoc_absences: snap.absences,
         moodle_user: move user,
         moodle_courses: move courses,
         moodle_contents: hemo.moodle.get_course_contents(moodle, options.course_id)?,
@@ -201,9 +217,12 @@ priv fn run_demo_bundle(
     format_envelope("all", "demo", bundle, options.include_logs, options.compact)
 }
 
+/// Shared ScoDoc subcommand dispatcher reused identically by both offline mock
+/// and live Blood HTTPS runners.
 priv fn dispatch_scodoc_command(
     scodoc: hemo.scodoc.Config,
     options: CliOptions,
+    status_key: hemo.core.MessageKey,
 ) -> str needs {
     hemo.core.Http,
     hemo.core.Auth,
@@ -216,20 +235,61 @@ priv fn dispatch_scodoc_command(
     hemo.core.LoggerControl,
 } fails { hemo.core.Error } {
     match options.command {
+        .ScodocProbe => {
+            let redirect = hemo.scodoc.discover_auth_redirect(scodoc)?
+            let data = ScodocProbeResult {
+                base_url: scodoc.base_url.clone(),
+                auth_redirect_url: redirect,
+            }
+            format_envelope_with("scodoc", "probe", status_key, data, options.include_logs, options.compact)
+        }
+        .ScodocInit => {
+            let data = hemo.scodoc.get_initial_session(scodoc)?
+            format_envelope_with("scodoc", "init", status_key, data, options.include_logs, options.compact)
+        }
         .ScodocSemesters => {
             let data = hemo.scodoc.list_semesters(scodoc)?
-            format_envelope("scodoc", "semesters", data, options.include_logs, options.compact)
+            format_envelope_with("scodoc", "semesters", status_key, data, options.include_logs, options.compact)
         }
         .ScodocBulletin => {
-            let data = hemo.scodoc.fetch_bulletin(scodoc, options.semester_id)?
-            format_envelope("scodoc", "bulletin", data, options.include_logs, options.compact)
+            let sem_id = resolve_target_semester(scodoc, options.semester_id)?
+            let data = hemo.scodoc.fetch_bulletin(scodoc, sem_id)?
+            format_envelope_with("scodoc", "bulletin", status_key, data, options.include_logs, options.compact)
         }
         .ScodocAbsences => {
-            let data = hemo.scodoc.fetch_absences(scodoc, options.semester_id)?
-            format_envelope("scodoc", "absences", data, options.include_logs, options.compact)
+            let sem_id = resolve_target_semester(scodoc, options.semester_id)?
+            let data = hemo.scodoc.fetch_absences(scodoc, sem_id)?
+            format_envelope_with("scodoc", "absences", status_key, data, options.include_logs, options.compact)
+        }
+        .ScodocHistograms => {
+            let sem_id = resolve_target_semester(scodoc, options.semester_id)?
+            let data = hemo.scodoc.fetch_semester_histograms(scodoc, sem_id)?
+            format_envelope_with("scodoc", "histograms", status_key, data, options.include_logs, options.compact)
         }
         _ => fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "scodoc")
     }
+}
+
+priv fn resolve_target_semester(
+    scodoc: hemo.scodoc.Config,
+    explicit_id: str,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    if !explicit_id.is_empty() {
+        return explicit_id.clone()
+    }
+    let semesters = hemo.scodoc.list_semesters(scodoc)?
+    if semesters.is_empty() {
+        fail hemo.core.Error.parse("no semesters available for student session")
+    }
+    semesters[semesters.len() - 1].id.clone()
 }
 
 /// Shared Moodle subcommand dispatcher reused identically by both offline mock
