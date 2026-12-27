@@ -2,6 +2,7 @@
   "discussions": [
     {
       "id": 9001,
+      "courseid": 101,
       "name": "Ouverture du dépôt pour le TP2",
       "userfullname": "Prof. A. Martin",
       "created": 1763110800,
@@ -9,6 +10,7 @@
     },
     {
       "id": 9002,
+      "courseid": 103,
       "name": "Rappel sur la grille d'évaluation SAÉ 3.01",
       "userfullname": "Prof. C. Bernard",
       "created": 1764061200,

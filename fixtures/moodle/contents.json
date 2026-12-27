@@ -1,25 +1,61 @@
 [
   {
-    "id": 1,
-    "name": "Semaine 1 — Protocole HTTP & REST",
+    "id": 10,
+    "section": 0,
+    "name": "Général",
+    "summary": "Informations générales du cours et liens utiles.",
+    "visible": 1,
     "modules": [
       {
+        "id": 200,
+        "modname": "forum",
+        "name": "Annonces du cours",
+        "url": "https://moodle.mock.local/mod/forum/view.php?id=200",
+        "visible": 1
+      },
+      {
         "id": 201,
+        "modname": "url",
+        "name": "Spécification RFC 9110 (HTTP)",
+        "url": "https://httpwg.org/specs/rfc9110.html",
+        "visible": 1,
+        "contents": [
+          {
+            "filename": "rfc9110.html",
+            "fileurl": "https://httpwg.org/specs/rfc9110.html"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": 11,
+    "section": 1,
+    "name": "Semaine 1 — Protocole HTTP & REST",
+    "summary": "Supports de CM, énoncés de TP et évaluation.",
+    "visible": 1,
+    "modules": [
+      {
+        "id": 202,
         "modname": "resource",
         "name": "Support de cours 01",
+        "url": "https://moodle.mock.local/mod/resource/view.php?id=202",
+        "visible": 1,
         "contents": [
           {
             "filename": "cm01-http-rest.pdf",
             "mimetype": "application/pdf",
             "filesize": 482304,
-            "filepath": "/cours/cm01-http-rest.pdf"
+            "filepath": "/cours/cm01-http-rest.pdf",
+            "fileurl": "https://moodle.mock.local/webservice/pluginfile.php/202/cm01-http-rest.pdf"
           }
         ]
       },
       {
-        "id": 202,
+        "id": 203,
         "modname": "folder",
         "name": "Sujets de TP",
+        "visible": 1,
         "contents": [
           {
             "filename": "tp01-json-schemas.pdf",
@@ -34,15 +70,30 @@
             "filepath": "/tp/starter-fixtures.json"
           }
         ]
+      },
+      {
+        "id": 204,
+        "modname": "assign",
+        "name": "Rendu TP1 — Normalisation JSON",
+        "url": "https://moodle.mock.local/mod/assign/view.php?id=204",
+        "visible": 1
+      },
+      {
+        "id": 205,
+        "modname": "quiz",
+        "name": "QCM — Codes de statut HTTP",
+        "visible": 1
       }
     ]
   },
   {
-    "id": 2,
+    "id": 12,
+    "section": 2,
     "name": "Semaine 2 — Gestion des erreurs & cache",
+    "visible": 1,
     "modules": [
       {
-        "id": 203,
+        "id": 206,
         "modname": "resource",
         "name": "Fiche mémo cache TTL",
         "contents": [

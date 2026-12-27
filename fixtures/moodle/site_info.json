@@ -1,0 +1,12 @@
+{
+  "userid": 4201,
+  "username": "student-demo-01",
+  "fullname": "Camille Exemple",
+  "firstname": "Camille",
+  "lastname": "Exemple",
+  "sitename": "Université de l'Exemple — Moodle",
+  "siteurl": "https://moodle.mock.local",
+  "lang": "fr",
+  "release": "4.5.2 (Build: 20251013)",
+  "version": "2024100702.00"
+}
