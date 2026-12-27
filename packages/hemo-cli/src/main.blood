@@ -1,0 +1,54 @@
+/// Entry point for the Hemo offline mock demo CLI.
+/// Declares only `.Fs`, `.Env`, and `.Stdio` capabilities — network access is
+/// excluded at compile time by `package.blood`.
+namespace hemo.cli
+
+priv fn detect_default_locale() -> hemo.core.Locale needs { std.sys.Env } {
+    if std.sys.Env.var("HEMO_LANG") is .Some(raw) {
+        hemo.core.Locale.from_str(raw) ?? .En
+    } else {
+        .En
+    }
+}
+
+priv fn render_error_json(locale: hemo.core.Locale, err: hemo.core.Error) -> str {
+    provide { hemo.core.I18n.Catalog(locale) } {
+        let localized = err.localized()
+        let w = std.json.Writer.new()
+        w.object { mut w =>
+            w.field_bool("ok", false)
+            w.field_str("locale", locale.code())
+            w.field("kind", err.kind)
+            w.field("message_key", err.message_key)
+            w.field_str("message", localized)
+        }
+        w.finish()
+    }
+}
+
+/// Parses arguments, runs the selected mock command, and writes JSON to stdout.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let default_locale = detect_default_locale()
+    let args = std.os.args()
+    let parsed = try parse_args(args, default_locale)
+    let options = match parsed {
+        .Ok(opt) => opt
+        .Err(err) => {
+            std.sys.Stdio.eprintln(render_error_json(default_locale, err))
+            return 1
+        }
+    }
+
+    let active_locale = options.locale
+    try {
+        let output = execute(options)?
+        std.sys.Stdio.write_out(output)?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1
+        err => {
+            std.sys.Stdio.eprintln(render_error_json(active_locale, err))
+            1
+        }
+    }
+}

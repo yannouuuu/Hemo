@@ -1,0 +1,189 @@
+/// Offline mock runner wiring `hemo-core` effect handlers to synthetic fixtures
+/// and formatting normalized ScoDoc / Moodle responses as JSON.
+namespace hemo.cli
+
+@derive(std.Json)
+priv struct DemoBundle {
+    scodoc_semesters: Vec<hemo.scodoc.SemesterSummary>
+    scodoc_bulletin: hemo.scodoc.Bulletin
+    scodoc_absences: hemo.scodoc.AbsenceReport
+    moodle_courses: Vec<hemo.moodle.Course>
+    moodle_assignments: Vec<hemo.moodle.Assignment>
+    moodle_files: Vec<hemo.moodle.CourseFile>
+    moodle_announcements: Vec<hemo.moodle.Announcement>
+}
+
+priv fn scodoc_config() -> hemo.scodoc.Config {
+    hemo.scodoc.Config { base_url: "https://scodoc.mock.local", cache_ttl_ms: 300_000 }
+}
+
+priv fn moodle_config() -> hemo.moodle.Config {
+    hemo.moodle.Config { base_url: "https://moodle.mock.local", cache_ttl_ms: 300_000 }
+}
+
+priv fn build_mock_auth() -> hemo.core.AuthTable {
+    hemo.core.AuthTable.new()
+        .with_session(hemo.core.AuthSession {
+            service_id: "scodoc",
+            kind: .CasTicket,
+            token: "ST-synthetic-scodoc-demo",
+            expires_at_ms: 9_999_999_999_000,
+        })
+        .with_session(hemo.core.AuthSession {
+            service_id: "moodle",
+            kind: .BearerToken,
+            token: "synthetic-moodle-demo-token",
+            expires_at_ms: 9_999_999_999_000,
+        })
+}
+
+priv fn build_mock_http(
+    fixtures_dir: str,
+    semester_id: str,
+    course_id: u64,
+) -> hemo.core.MockHttpTable needs { std.sys.Fs } fails { hemo.core.Error } {
+    let scodoc = scodoc_config()
+    let moodle = moodle_config()
+    let scodoc_dir = std.path.join(fixtures_dir, "scodoc")
+    let moodle_dir = std.path.join(fixtures_dir, "moodle")
+
+    let routes: Vec<hemo.core.FixtureRoute> = [
+        hemo.core.FixtureRoute {
+            url: hemo.scodoc.semesters_url(scodoc),
+            path: std.path.join(scodoc_dir, "semesters.json"),
+        },
+        hemo.core.FixtureRoute {
+            url: hemo.scodoc.bulletin_url(scodoc, semester_id),
+            path: std.path.join(scodoc_dir, "bulletin.json"),
+        },
+        hemo.core.FixtureRoute {
+            url: hemo.scodoc.absences_url(scodoc, semester_id),
+            path: std.path.join(scodoc_dir, "absences.json"),
+        },
+        hemo.core.FixtureRoute {
+            url: hemo.moodle.rest_url(moodle, "core_enrol_get_users_courses", ""),
+            path: std.path.join(moodle_dir, "courses.json"),
+        },
+        hemo.core.FixtureRoute {
+            url: hemo.moodle.rest_url(moodle, "mod_assign_get_assignments", "courseids[0]=${course_id}"),
+            path: std.path.join(moodle_dir, "assignments.json"),
+        },
+        hemo.core.FixtureRoute {
+            url: hemo.moodle.rest_url(moodle, "core_course_get_contents", "courseid=${course_id}"),
+            path: std.path.join(moodle_dir, "contents.json"),
+        },
+        hemo.core.FixtureRoute {
+            url: hemo.moodle.rest_url(moodle, "mod_forum_get_forum_discussions", "courseid=${course_id}"),
+            path: std.path.join(moodle_dir, "announcements.json"),
+        },
+    ]
+    hemo.core.load_mock_routes(routes)?
+}
+
+/// Runs the requested CLI command against the offline mock effect stack.
+priv fn execute(options: CliOptions) -> str needs { std.sys.Fs } fails { hemo.core.Error } {
+    if options.command is .Help {
+        return provide { hemo.core.I18n.Catalog(options.locale) } {
+            render_help()
+        }
+    }
+
+    let table = build_mock_http(options.fixtures_dir, options.semester_id, options.course_id)?
+    let auth = build_mock_auth()
+    let scodoc = scodoc_config()
+    let moodle = moodle_config()
+
+    provide {
+        hemo.core.Http.Mock(move table),
+        hemo.core.Auth.Memory(move auth),
+        hemo.core.Clock.Fixed(1_765_000_000_000),
+        hemo.core.Cache.Memory(),
+        hemo.core.Retry.Immediate(hemo.core.RetryPolicy {}),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(options.locale),
+    } {
+        match options.command {
+            .Help => render_help()
+            .Demo => {
+                let semesters = hemo.scodoc.list_semesters(scodoc)?
+                // Second read proves the `Cache` effect avoids redundant HTTP fetches.
+                let _ = hemo.scodoc.list_semesters(scodoc)?
+                let bundle = DemoBundle {
+                    scodoc_semesters: move semesters,
+                    scodoc_bulletin: hemo.scodoc.fetch_bulletin(scodoc, options.semester_id)?,
+                    scodoc_absences: hemo.scodoc.fetch_absences(scodoc, options.semester_id)?,
+                    moodle_courses: hemo.moodle.list_courses(moodle)?,
+                    moodle_assignments: hemo.moodle.list_assignments(moodle, options.course_id)?,
+                    moodle_files: hemo.moodle.list_files(moodle, options.course_id)?,
+                    moodle_announcements: hemo.moodle.list_announcements(moodle, options.course_id)?,
+                }
+                format_envelope("all", "demo", bundle, options.include_logs, options.compact)
+            }
+            .ScodocSemesters => {
+                let data = hemo.scodoc.list_semesters(scodoc)?
+                format_envelope("scodoc", "semesters", data, options.include_logs, options.compact)
+            }
+            .ScodocBulletin => {
+                let data = hemo.scodoc.fetch_bulletin(scodoc, options.semester_id)?
+                format_envelope("scodoc", "bulletin", data, options.include_logs, options.compact)
+            }
+            .ScodocAbsences => {
+                let data = hemo.scodoc.fetch_absences(scodoc, options.semester_id)?
+                format_envelope("scodoc", "absences", data, options.include_logs, options.compact)
+            }
+            .MoodleCourses => {
+                let data = hemo.moodle.list_courses(moodle)?
+                format_envelope("moodle", "courses", data, options.include_logs, options.compact)
+            }
+            .MoodleAssignments => {
+                let data = hemo.moodle.list_assignments(moodle, options.course_id)?
+                format_envelope("moodle", "assignments", data, options.include_logs, options.compact)
+            }
+            .MoodleFiles => {
+                let data = hemo.moodle.list_files(moodle, options.course_id)?
+                format_envelope("moodle", "files", data, options.include_logs, options.compact)
+            }
+            .MoodleAnnouncements => {
+                let data = hemo.moodle.list_announcements(moodle, options.course_id)?
+                format_envelope("moodle", "announcements", data, options.include_logs, options.compact)
+            }
+        }
+    }
+}
+
+priv fn format_envelope<T: std.Json>(
+    service: str,
+    command: str,
+    data: T,
+    include_logs: bool,
+    compact: bool,
+) -> str needs {
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} {
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("locale", hemo.core.I18n.locale().code())
+        w.field_str("notice", hemo.core.I18n.translate(.CliExperimentalWarning))
+        w.field_str("status", hemo.core.I18n.translate(.CliDemoComplete))
+        w.field_str("service", service)
+        w.field_str("command", command)
+        w.field("cache", hemo.core.CacheControl.stats())
+        w.field("data", data)
+        if include_logs {
+            w.field("logs", hemo.core.LoggerControl.entries())
+        }
+    }
+    let raw = w.finish()
+    if compact {
+        "${raw}\n"
+    } else {
+        let pretty = try {
+            std.json.format_pretty(raw)?
+        } catch {
+            std.json.Bad { .. } => raw
+        }
+        "${pretty}\n"
+    }
+}

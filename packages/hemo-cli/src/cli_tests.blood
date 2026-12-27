@@ -1,0 +1,66 @@
+/// Unit and integration tests for `hemo-cli`, verifying argument parsing,
+/// EN/FR localization, mock execution against `MemFs`, and real repository fixtures.
+namespace hemo.cli
+
+test "parse_args handles commands, locale overrides, and flags" {
+    let opts = parse_args(
+        ["scodoc", "bulletin", "--lang", "fr", "--semester", "S4", "--logs", "--compact"],
+        .En,
+    )?
+    assert opts.command == .ScodocBulletin
+    assert opts.locale == .Fr
+    assert opts.semester_id == "S4"
+    assert opts.include_logs
+    assert opts.compact
+
+    let moodle_opts = parse_args(["moodle", "files", "--course", "202"], .En)?
+    assert moodle_opts.command == .MoodleFiles
+    assert moodle_opts.course_id == 202
+}
+
+test "render_help localizes cleanly in EN and FR" {
+    provide { hemo.core.I18n.Catalog(.En) } {
+        let text = render_help()
+        assert text.contains("Usage: hemo")
+        assert text.contains("Experimental lab project")
+    }
+    provide { hemo.core.I18n.Catalog(.Fr) } {
+        let text = render_help()
+        assert text.contains("Utilisation : hemo")
+        assert text.contains("Projet expérimental")
+    }
+}
+
+test "execute demo works fully offline against MemFs and produces valid JSON" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/fx/scodoc")?
+        std.sys.Fs.make_dir_all("/fx/moodle")?
+        std.sys.write_text("/fx/scodoc/semesters.json", r#"{"semesters":[{"formsemestre_id":"S3","titre":"S3","annee_scolaire":"2025-2026","moyenne":"15.0","rang":{"value":1,"total":20}}]}"#)?
+        std.sys.write_text("/fx/scodoc/bulletin.json", r#"{"formsemestre_id":"S3","semestre_titre":"S3","etudiant":{"alias":"student-demo-01"},"note":{"value":"15.0","rang":1,"total":20},"ues":[]}"#)?
+        std.sys.write_text("/fx/scodoc/absences.json", r#"{"formsemestre_id":"S3","absences":[]}"#)?
+        std.sys.write_text("/fx/moodle/courses.json", r#"[{"id":101,"shortname":"R3.01","fullname":"Web","categoryname":"S3","progress":80,"visible":1}]"#)?
+        std.sys.write_text("/fx/moodle/assignments.json", r#"{"courses":[{"id":101,"assignments":[]}]}"#)?
+        std.sys.write_text("/fx/moodle/contents.json", r#"[]"#)?
+        std.sys.write_text("/fx/moodle/announcements.json", r#"{"discussions":[]}"#)?
+
+        let options = parse_args(["demo", "--lang", "fr", "--fixtures", "/fx", "--logs", "--compact"], .En)?
+        let output = execute(options)?
+        let cur = std.json.Cursor.new(output)
+        assert cur.field("locale")?.as_str()? == "fr"
+        assert cur.field("service")?.as_str()? == "all"
+        assert cur.field("cache")?.field("hits")?.as_u64()? == 1
+        assert cur.field("logs")?.kind()? is .Array
+    }
+}
+
+test "repository synthetic fixtures parse cleanly through demo pipeline" {
+    provide { std.sys.SystemFs } {
+        let options = parse_args(["demo", "--fixtures", "fixtures", "--compact"], .En)?
+        let output = execute(options)?
+        let cur = std.json.Cursor.new(output)
+        assert cur.field("locale")?.as_str()? == "en"
+        assert cur.field("command")?.as_str()? == "demo"
+        assert cur.field("data")?.field("scodoc_bulletin")?.field("student_alias")?.as_str()? == "student-demo-01"
+        assert cur.field("data")?.field("moodle_courses")?.index(2)?.field("id")?.as_u64()? == 103
+    }
+}
