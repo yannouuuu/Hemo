@@ -13,7 +13,7 @@ jobs:
     name: Blood Check, Lint, Test & Demo
     runs-on: ubuntu-latest
     env:
-      BLOOD_VERSION: "0.0.24"
+      BLOOD_VERSION: "0.0.25"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
