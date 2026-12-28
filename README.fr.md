@@ -1,6 +1,6 @@
 <div align="center">
 
-<img alt="Hemo — Les API universitaires, épurées et 100 % en Blood." src="docs/assets/hemo-social-preview.png" width="1280">
+<img alt="Hemo — Les API universitaires, épurées et 100 % en Blood." src="docs/assets/hemo-readme-banner.png" width="1024">
 
 <br>
 
