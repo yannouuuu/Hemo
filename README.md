@@ -1,9 +1,6 @@
 <div align="center">
 
-<picture>
-  <source srcset="docs/assets/hemo-readme-banner.svg" type="image/svg+xml">
-  <img alt="Hemo — University APIs, distilled in 100% Blood." src="docs/assets/hemo-readme-banner@2x.png" width="1280">
-</picture>
+<img alt="Hemo — University APIs, distilled in 100% Blood." src="docs/assets/hemo-readme-banner@2x.png" width="1280">
 
 <br>
 
