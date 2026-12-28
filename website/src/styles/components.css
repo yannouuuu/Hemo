@@ -1,6 +1,5 @@
 /* ===== Navigation ===== */
 .nav {
-  border-bottom: 1px solid var(--color-border);
   background: var(--color-bg);
   position: sticky;
   top: 0;
@@ -11,6 +10,7 @@
 /* Docs pages: shorter header with backdrop blur on scroll */
 .nav--docs {
   --nav-height: 56px;
+  border-bottom: 1px solid var(--color-border);
 }
 
 .nav--docs .nav__inner {
