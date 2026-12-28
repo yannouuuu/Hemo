@@ -9,7 +9,7 @@ Clients modulaires pilotés par effets algébriques pour **Scodoc_Notes**, **Moo
 <br>
 
 [![CI](https://img.shields.io/github/actions/workflow/status/yannouuuu/Hemo/ci.yml?branch=main&style=flat-square&label=CI&color=111111&labelColor=e5e5e5)](https://github.com/yannouuuu/Hemo/actions/workflows/ci.yml)
-[![Blood](https://img.shields.io/badge/Blood-0.0.24-111111?style=flat-square&labelColor=e5e5e5)](https://github.com/anomalyco/blood)
+[![Blood](https://img.shields.io/badge/Blood-0.0.25-111111?style=flat-square&labelColor=e5e5e5)](https://github.com/anomalyco/blood)
 [![i18n](https://img.shields.io/badge/i18n-EN%20%7C%20FR-111111?style=flat-square&labelColor=e5e5e5)](packages/hemo-core/src/i18n.blood)
 [![Licence](https://img.shields.io/badge/licence-MIT-111111?style=flat-square&labelColor=e5e5e5)](LICENSE)
 
@@ -96,7 +96,7 @@ graph TD
 
 ## Démarrage rapide
 
-Nécessite **[Blood `0.0.24`](https://github.com/anomalyco/blood)** et **Clang 16+**.
+Nécessite **[Blood `0.0.25`](https://github.com/anomalyco/blood)** et **Clang 16+**.
 
 ### 1. Installer et vérifier
 

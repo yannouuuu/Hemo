@@ -12,7 +12,7 @@ Read this guide before editing any file in Hemo.
   - `packages/hemo-live/` isolates real Blood HTTPS/TLS 1.3 (+ TLS 1.2 fallback), `CookieJar`, tracked redirects, and Apereo CAS layers.
 - **Credential & fixture hygiene:** Pass real tokens, cookies, and CAS credentials strictly via env vars (`HEMO_CAS_USER`, `HEMO_CAS_PASS`, `HEMO_MOODLE_TOKEN`, etc.). Never hardcode or commit personal credentials, tokens, or real student records.
 
-## 2. Blood Conventions (`0.0.24`)
+## 2. Blood Conventions (`0.0.25`)
 
 Check `blood --version` and read the `blood` skill before editing `.blood` files:
 
