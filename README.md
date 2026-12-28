@@ -1,16 +1,8 @@
 <div align="center">
 
-<br>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hemo-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hemo-light.svg">
-  <img alt="Hemo" src="docs/assets/hemo-light.svg" width="196">
-</picture>
+<img alt="Hemo — University APIs, distilled in 100% Blood." src="docs/assets/hemo-social-preview.png" width="1280">
 
 <br>
-
-**University APIs, distilled in 100% Blood.**
 
 Modular, effect-driven clients for **Scodoc_Notes**, **Moodle**, and **ENT portals** — running identically over native Blood TLS 1.3 + CAS SSO and deterministic offline mocks.
 
@@ -23,7 +15,7 @@ Modular, effect-driven clients for **Scodoc_Notes**, **Moodle**, and **ENT porta
 
 <br>
 
-[Quick Start](#quick-start) · [Architecture](#architecture) · [Modules](#modules) · [CLI Reference](#cli-reference) · [Docs](docs/architecture.md)
+[Quick Start](#quick-start) · [Architecture](#architecture) · [Modules](#modules) · [CLI Reference](#cli-reference) · [Docs](docs/architecture.md) · [Website](website/)
 
 **English** · [Français](README.fr.md)
 

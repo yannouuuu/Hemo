@@ -1,0 +1,17 @@
+import { render } from 'solid-js/web';
+import { Router, Route } from '@solidjs/router';
+import App from './App';
+import Landing from './pages/Landing';
+import Docs from './pages/Docs';
+import './styles/global.css';
+
+render(
+  () => (
+    <Router root={App}>
+      <Route path="/" component={Landing} />
+      <Route path="/docs" component={Docs} />
+      <Route path="/docs/*" component={Docs} />
+    </Router>
+  ),
+  document.getElementById('root')!
+);

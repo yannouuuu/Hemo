@@ -1,16 +1,8 @@
 <div align="center">
 
-<br>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hemo-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hemo-light.svg">
-  <img alt="Hemo" src="docs/assets/hemo-light.svg" width="196">
-</picture>
+<img alt="Hemo — Les API universitaires, épurées et 100 % en Blood." src="docs/assets/hemo-social-preview.png" width="1280">
 
 <br>
-
-**Les API universitaires, épurées et 100 % en Blood.**
 
 Clients modulaires pilotés par effets algébriques pour **Scodoc_Notes**, **Moodle** et les **portails ENT** — exécutables à l'identique en TLS 1.3 + SSO CAS natif Blood ou sur mocks déterministes hors-ligne.
 
@@ -23,7 +15,7 @@ Clients modulaires pilotés par effets algébriques pour **Scodoc_Notes**, **Moo
 
 <br>
 
-[Démarrage rapide](#démarrage-rapide) · [Architecture](#architecture) · [Modules](#modules) · [Référence CLI](#référence-cli) · [Docs](docs/architecture.md)
+[Démarrage rapide](#démarrage-rapide) · [Architecture](#architecture) · [Modules](#modules) · [Référence CLI](#référence-cli) · [Docs](docs/architecture.md) · [Site web](website/)
 
 [English](README.md) · **Français**
 
