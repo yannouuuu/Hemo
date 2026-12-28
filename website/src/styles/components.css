@@ -2,9 +2,52 @@
 .nav {
   border-bottom: 1px solid var(--color-border);
   background: var(--color-bg);
-  position: relative;
+  position: sticky;
+  top: 0;
   z-index: 100;
-  transition: background-color var(--transition-base), border-color var(--transition-base);
+  transition: background-color var(--transition-base), border-color var(--transition-base), backdrop-filter var(--transition-base);
+}
+
+/* Docs pages: shorter header with backdrop blur on scroll */
+.nav--docs {
+  --nav-height: 56px;
+}
+
+.nav--docs .nav__inner {
+  min-height: 56px;
+}
+
+.nav--scrolled {
+  background: color-mix(in srgb, var(--color-bg) 80%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* Docs sidebar toggle buttons */
+.nav__docs-sidebar-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  color: var(--color-fg-muted);
+  transition: all var(--transition-fast);
+  flex-shrink: 0;
+  margin-right: 4px;
+}
+
+.nav__docs-sidebar-toggle:hover {
+  background: var(--color-bg-muted);
+  color: var(--color-fg);
+}
+
+.nav__docs-sidebar-toggle--desktop {
+  display: flex;
+}
+
+.nav__docs-sidebar-toggle--mobile {
+  display: none;
 }
 
 .nav__inner {
@@ -259,6 +302,12 @@
     min-height: 64px;
   }
 
+  .nav--docs .nav__inner {
+    min-height: 52px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
   .nav__links {
     display: none;
   }
@@ -279,6 +328,20 @@
 
   .nav__actions {
     gap: 16px;
+  }
+
+  /* Docs: hide desktop toggle, show mobile toggle */
+  .nav__docs-sidebar-toggle--desktop {
+    display: none;
+  }
+
+  .nav__docs-sidebar-toggle--mobile {
+    display: flex;
+  }
+
+  /* Hide the regular mobile toggle on docs pages (we use the docs one) */
+  .nav--docs .nav__mobile-toggle {
+    display: none;
   }
 
   .footer__top {

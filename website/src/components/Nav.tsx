@@ -1,13 +1,21 @@
-import { Component, createSignal, onMount, Show } from 'solid-js';
+import { Component, createSignal, onMount, onCleanup, Show } from 'solid-js';
 import { A, useLocation } from '@solidjs/router';
 import HemoLogo from './HemoLogo';
 import { useI18n } from '../i18n/I18nContext';
 
-const Nav: Component = () => {
+interface NavProps {
+  onToggleDocsSidebar?: () => void;
+  onToggleMobileDocsMenu?: () => void;
+}
+
+const Nav: Component<NavProps> = (props) => {
   const location = useLocation();
   const { locale, setLocale, t } = useI18n();
   const [isDark, setIsDark] = createSignal(false);
   const [mobileMenuOpen, setMobileMenuOpen] = createSignal(false);
+  const [scrolled, setScrolled] = createSignal(false);
+
+  const isDocsPage = () => location.pathname.startsWith('/docs');
 
   onMount(() => {
     const stored = localStorage.getItem('hemo-theme');
@@ -15,6 +23,10 @@ const Nav: Component = () => {
     const dark = stored === 'dark' || (!stored && prefersDark);
     setIsDark(dark);
     document.documentElement.classList.toggle('dark', dark);
+
+    const handleScroll = () => setScrolled(window.scrollY > 8);
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    onCleanup(() => window.removeEventListener('scroll', handleScroll));
   });
 
   const toggleTheme = () => {
@@ -40,9 +52,32 @@ const Nav: Component = () => {
   };
 
   return (
-    <header class="nav">
+    <header class={`nav ${isDocsPage() && scrolled() ? 'nav--scrolled' : ''} ${isDocsPage() ? 'nav--docs' : ''}`}>
       <div class="nav__inner">
         <div class="nav__brand">
+          <Show when={isDocsPage()}>
+            {/* Docs sidebar toggle — desktop */}
+            <button
+              class="nav__docs-sidebar-toggle nav__docs-sidebar-toggle--desktop"
+              onClick={props.onToggleDocsSidebar}
+              aria-label="Toggle sidebar"
+            >
+              <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={2} stroke-linecap="round">
+                <rect x={3} y={3} width={18} height={18} rx={2} />
+                <path d="M9 3v18" />
+              </svg>
+            </button>
+            {/* Docs sidebar toggle — mobile */}
+            <button
+              class="nav__docs-sidebar-toggle nav__docs-sidebar-toggle--mobile"
+              onClick={props.onToggleMobileDocsMenu}
+              aria-label="Toggle menu"
+            >
+              <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={2} stroke-linecap="round">
+                <path d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </button>
+          </Show>
           <HemoLogo size="md" />
           <nav class="nav__links">
             <A href="/#modules" class="nav__link">{t().nav.modules}</A>

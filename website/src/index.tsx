@@ -12,7 +12,7 @@ render(
       <Router root={App}>
         <Route path="/" component={Landing} />
         <Route path="/docs" component={Docs} />
-        <Route path="/docs/*" component={Docs} />
+        <Route path="/docs/:slug" component={Docs} />
       </Router>
     </I18nProvider>
   ),

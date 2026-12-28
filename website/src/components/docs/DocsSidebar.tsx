@@ -1,48 +1,27 @@
-import { Component, For, createSignal, onMount, onCleanup } from 'solid-js';
-import { A, useLocation } from '@solidjs/router';
+import { Component, For, createSignal, onMount, onCleanup, Show } from 'solid-js';
+import { A, useParams, useLocation } from '@solidjs/router';
+import { docCategories } from '../../docs';
 import { useI18n } from '../../i18n/I18nContext';
 
-const DocsSidebar: Component = () => {
+interface DocsSidebarProps {
+  collapsed: boolean;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+}
+
+const DocsSidebar: Component<DocsSidebarProps> = (props) => {
   const { t } = useI18n();
+  const params = useParams();
   const location = useLocation();
   const [searchOpen, setSearchOpen] = createSignal(false);
 
-  const navGroups = () => [
-    {
-      title: t().docs.gettingStarted,
-      items: [
-        { label: t().docs.quickStart, href: '/docs' },
-        { label: t().docs.architecture, href: '/docs/architecture' },
-      ],
-    },
-    {
-      title: t().docs.apiGuides,
-      items: [
-        { label: 'hemo-core', href: '/docs/hemo-core' },
-        { label: 'hemo-scodoc', href: '/docs/hemo-scodoc' },
-        { label: 'hemo-moodle', href: '/docs/hemo-moodle' },
-      ],
-    },
-    {
-      title: t().docs.reference,
-      items: [
-        { label: t().docs.cliReference, href: '/docs/cli-reference' },
-        { label: t().docs.jsonSchemas, href: '/docs/json-schemas' },
-      ],
-    },
-    {
-      title: t().docs.contributing,
-      items: [
-        { label: t().docs.addService, href: '/docs/add-a-service' },
-        { label: 'CONTRIBUTING.md', href: 'https://github.com/yannouuuu/Hemo/blob/main/CONTRIBUTING.md', external: true },
-      ],
-    },
-  ];
-
-  const isActive = (href: string) => {
-    if (href === '/docs') return location.pathname === '/docs' || location.pathname === '/docs/';
-    return location.pathname.startsWith(href);
+  const currentSlug = () => {
+    if (params.slug) return params.slug;
+    const path = location.pathname.replace(/^\/docs\/?/, '');
+    return path || 'introduction';
   };
+
+  const isActive = (slug: string) => currentSlug() === slug;
 
   const handleKeyDown = (e: KeyboardEvent) => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
@@ -51,6 +30,7 @@ const DocsSidebar: Component = () => {
     }
     if (e.key === 'Escape') {
       setSearchOpen(false);
+      props.onCloseMobile();
     }
   };
 
@@ -64,44 +44,47 @@ const DocsSidebar: Component = () => {
 
   return (
     <>
-      <aside class="docs-sidebar">
+      <aside
+        class="docs-sidebar"
+        data-mobile-open={props.mobileOpen}
+      >
+        {/* Mobile close button */}
+        <div class="docs-sidebar__mobile-header">
+          <button
+            class="docs-sidebar-toggle"
+            onClick={props.onCloseMobile}
+            aria-label="Close menu"
+          >
+            <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={2}>
+              <path d="M18 6L6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
         <button class="docs-search" onClick={() => setSearchOpen(true)}>
-          <svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={2}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={2}>
             <circle cx={11} cy={11} r={8} />
             <path d="M21 21l-4.35-4.35" />
           </svg>
           <span class="docs-search__placeholder">{t().docs.search}</span>
-          <kbd class="docs-search__kbd">⌘ K</kbd>
+          <kbd class="docs-search__kbd">⌘K</kbd>
         </button>
 
         <nav class="docs-nav">
-          <For each={navGroups()}>
-            {(group) => (
+          <For each={docCategories}>
+            {(category) => (
               <div class="docs-nav__group">
-                <h4 class="docs-nav__heading">{group.title}</h4>
+                <h4 class="docs-nav__heading">{category.label}</h4>
                 <div class="docs-nav__items">
-                  <For each={group.items}>
-                    {(item) => (
-                      item.external ? (
-                        <a
-                          href={item.href}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          class="docs-nav__item docs-nav__item--external"
-                        >
-                          <span>{item.label}</span>
-                          <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={2}>
-                            <path d="M7 17L17 7M17 7H7M17 7v10" />
-                          </svg>
-                        </a>
-                      ) : (
-                        <A
-                          href={item.href}
-                          class={`docs-nav__item ${isActive(item.href) ? 'docs-nav__item--active' : ''}`}
-                        >
-                          {item.label}
-                        </A>
-                      )
+                  <For each={category.pages}>
+                    {(page) => (
+                      <A
+                        href={`/docs/${page.slug}`}
+                        class={`docs-nav__item ${isActive(page.slug) ? 'docs-nav__item--active' : ''}`}
+                        onClick={props.onCloseMobile}
+                      >
+                        {page.title}
+                      </A>
                     )}
                   </For>
                 </div>
@@ -111,11 +94,11 @@ const DocsSidebar: Component = () => {
         </nav>
       </aside>
 
-      {searchOpen() && (
+      <Show when={searchOpen()}>
         <div class="docs-search-modal" onClick={() => setSearchOpen(false)}>
           <div class="docs-search-modal__content" onClick={(e) => e.stopPropagation()}>
             <div class="docs-search-modal__input-wrapper">
-              <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={2}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={2}>
                 <circle cx={11} cy={11} r={8} />
                 <path d="M21 21l-4.35-4.35" />
               </svg>
@@ -132,7 +115,7 @@ const DocsSidebar: Component = () => {
             </div>
           </div>
         </div>
-      )}
+      </Show>
     </>
   );
 };
