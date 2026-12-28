@@ -38,7 +38,7 @@ Gardez vos commits petits et atomiques — un seul sujet logique par commit.
 ## 4. Discipline des Pull Requests
 
 - **PRs petites et ciblées :** Une correction, un endpoint ou un nouveau module par PR.
-- **100 % Blood :** Tous les packages, couches transport en direct, mocks, tests et outils internes restent écrits en Blood (aucun script Node, Python ou shell en dehors des étapes minimales de GitHub Actions). `site/` reste en HTML/CSS statique pur sans framework JS.
+- **100 % Blood :** Tous les packages, couches transport en direct, mocks, tests et outils internes restent écrits en Blood (aucun script Node, Python ou shell en dehors des étapes minimales de GitHub Actions).
 - **i18n synchronisée :**
   - Chaque nouvelle erreur, ligne de log ou texte CLI doit passer par `hemo.core.MessageKey` avec ses traductions dans `i18n_en.blood` et `i18n_fr.blood`.
   - Toute modification de `README.md` ou `CONTRIBUTING.md` doit rester synchronisée avec `README.fr.md` et `CONTRIBUTING.fr.md`.

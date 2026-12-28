@@ -1,0 +1,223 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yannouuuu/Hemo/schema/v1/moodle.schema.json",
+  "title": "HemoMoodleEnvelope",
+  "description": "JSON stdout contract for `hemo moodle <public-config|site-info|courses|contents|assignments|files|announcements>`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ok",
+    "schema_version",
+    "locale",
+    "status",
+    "service",
+    "command",
+    "cache",
+    "data"
+  ],
+  "properties": {
+    "ok": { "const": true },
+    "schema_version": { "type": "string", "const": "1.0" },
+    "locale": { "$ref": "#/$defs/Locale" },
+    "status": { "type": "string" },
+    "service": { "const": "moodle" },
+    "command": {
+      "type": "string",
+      "enum": [
+        "public-config",
+        "site-info",
+        "courses",
+        "contents",
+        "assignments",
+        "files",
+        "announcements"
+      ]
+    },
+    "cache": { "$ref": "#/$defs/CacheStats" },
+    "logs": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/LogEntry" }
+    },
+    "data": {
+      "oneOf": [
+        { "$ref": "#/$defs/PublicConfig" },
+        { "$ref": "#/$defs/MoodleUser" },
+        { "type": "array", "items": { "$ref": "#/$defs/Course" } },
+        { "type": "array", "items": { "$ref": "#/$defs/CourseSection" } },
+        { "type": "array", "items": { "$ref": "#/$defs/Assignment" } },
+        { "type": "array", "items": { "$ref": "#/$defs/CourseFile" } },
+        { "type": "array", "items": { "$ref": "#/$defs/Announcement" } }
+      ]
+    }
+  },
+  "$defs": {
+    "Locale": { "type": "string", "enum": ["en", "fr"] },
+    "CacheStats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hits", "misses", "puts"],
+      "properties": {
+        "hits": { "type": "integer", "minimum": 0 },
+        "misses": { "type": "integer", "minimum": 0 },
+        "puts": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "LogEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "timestamp_ms", "key", "context", "message"],
+      "properties": {
+        "level": { "type": "string", "enum": ["Debug", "Info", "Warn", "Error"] },
+        "timestamp_ms": { "type": "integer", "minimum": 0 },
+        "key": { "type": "string" },
+        "context": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    },
+    "PublicConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "site_name",
+        "wwwroot",
+        "lang",
+        "enable_webservices",
+        "enable_mobile_webservice",
+        "cas_login_url"
+      ],
+      "properties": {
+        "site_name": { "type": "string" },
+        "wwwroot": { "type": "string" },
+        "lang": { "type": "string" },
+        "enable_webservices": { "type": "boolean" },
+        "enable_mobile_webservice": { "type": "boolean" },
+        "cas_login_url": { "type": ["string", "null"] }
+      }
+    },
+    "MoodleUser": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "username", "full_name", "site_name", "site_url", "lang", "moodle_release"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 0 },
+        "username": { "type": "string" },
+        "full_name": { "type": "string" },
+        "site_name": { "type": "string" },
+        "site_url": { "type": "string" },
+        "lang": { "type": "string" },
+        "moodle_release": { "type": "string" }
+      }
+    },
+    "Course": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "short_name",
+        "full_name",
+        "category",
+        "summary",
+        "start_timestamp",
+        "end_timestamp",
+        "progress_percent",
+        "visible"
+      ],
+      "properties": {
+        "id": { "type": "integer", "minimum": 0 },
+        "short_name": { "type": "string" },
+        "full_name": { "type": "string" },
+        "category": { "type": "string" },
+        "summary": { "type": "string" },
+        "start_timestamp": { "type": ["integer", "null"], "minimum": 0 },
+        "end_timestamp": { "type": ["integer", "null"], "minimum": 0 },
+        "progress_percent": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+        "visible": { "type": "boolean" }
+      }
+    },
+    "ModuleKind": {
+      "type": "string",
+      "enum": ["Resource", "Url", "Folder", "Assignment", "Quiz", "Forum", "Other"]
+    },
+    "FileAttachment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "mime_type", "size_bytes", "path", "url"],
+      "properties": {
+        "name": { "type": "string" },
+        "mime_type": { "type": "string" },
+        "size_bytes": { "type": "integer", "minimum": 0 },
+        "path": { "type": "string" },
+        "url": { "type": ["string", "null"] }
+      }
+    },
+    "ModuleItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "kind", "url", "visible", "files"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 0 },
+        "name": { "type": "string" },
+        "kind": { "$ref": "#/$defs/ModuleKind" },
+        "url": { "type": ["string", "null"] },
+        "visible": { "type": "boolean" },
+        "files": { "type": "array", "items": { "$ref": "#/$defs/FileAttachment" } }
+      }
+    },
+    "CourseSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "position", "name", "summary", "visible", "items"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 0 },
+        "position": { "type": "integer", "minimum": 0 },
+        "name": { "type": "string" },
+        "summary": { "type": "string" },
+        "visible": { "type": "boolean" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/ModuleItem" } }
+      }
+    },
+    "SubmissionState": {
+      "type": "string",
+      "enum": ["NotSubmitted", "Draft", "Submitted", "Graded"]
+    },
+    "Assignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "course_id", "name", "due_timestamp", "max_grade", "state", "is_late"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 0 },
+        "course_id": { "type": "integer", "minimum": 0 },
+        "name": { "type": "string" },
+        "due_timestamp": { "type": ["integer", "null"], "minimum": 0 },
+        "max_grade": { "type": "number" },
+        "state": { "$ref": "#/$defs/SubmissionState" },
+        "is_late": { "type": "boolean" }
+      }
+    },
+    "Announcement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "course_id", "title", "author_alias", "posted_timestamp", "excerpt"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 0 },
+        "course_id": { "type": "integer", "minimum": 0 },
+        "title": { "type": "string" },
+        "author_alias": { "type": "string" },
+        "posted_timestamp": { "type": "integer", "minimum": 0 },
+        "excerpt": { "type": "string" }
+      }
+    },
+    "CourseFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "section_name", "mime_type", "size_bytes", "path"],
+      "properties": {
+        "name": { "type": "string" },
+        "section_name": { "type": "string" },
+        "mime_type": { "type": "string" },
+        "size_bytes": { "type": "integer", "minimum": 0 },
+        "path": { "type": "string" }
+      }
+    }
+  }
+}

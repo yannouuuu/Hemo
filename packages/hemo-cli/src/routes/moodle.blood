@@ -1,0 +1,170 @@
+/// Moodle REST + AJAX/CAS route adapter for `hemo-cli` (mock + `--live`).
+namespace hemo.cli
+
+priv fn moodle_mock_config() -> hemo.moodle.Config {
+    hemo.moodle.Config { base_url: "https://moodle.mock.local", cache_ttl_ms: 300_000 }
+}
+
+priv fn moodle_mock_session() -> hemo.core.AuthSession {
+    hemo.core.AuthSession {
+        service_id: "moodle",
+        kind: .BearerToken,
+        token: "synthetic-moodle-demo-token",
+        expires_at_ms: 9_999_999_999_000,
+    }
+}
+
+priv fn build_moodle_mock_http(
+    options: CliOptions,
+) -> hemo.core.MockHttpTable needs { std.sys.Fs } fails { hemo.core.Error } {
+    let moodle = moodle_mock_config()
+    let dir = std.path.join(options.fixtures_dir, "moodle")
+    let site_info_raw = hemo.core.load_fixture(std.path.join(dir, "site_info.json"))?
+    let user = hemo.moodle.parse_site_info(site_info_raw)?
+    let no_courses: Vec<u64> = []
+    let one_course: Vec<u64> = [options.course_id]
+    let table = hemo.core.load_mock_routes([
+        hemo.core.FixtureRoute { url: hemo.moodle.public_config_url(moodle), path: std.path.join(dir, "public_config.json") },
+        hemo.core.FixtureRoute { url: hemo.moodle.courses_url(moodle, user.id), path: std.path.join(dir, "courses.json") },
+        hemo.core.FixtureRoute { url: hemo.moodle.course_contents_url(moodle, options.course_id), path: std.path.join(dir, "contents.json") },
+        hemo.core.FixtureRoute { url: hemo.moodle.assignments_url(moodle, no_courses), path: std.path.join(dir, "assignments.json") },
+        hemo.core.FixtureRoute { url: hemo.moodle.assignments_url(moodle, one_course), path: std.path.join(dir, "assignments.json") },
+        hemo.core.FixtureRoute { url: hemo.moodle.announcements_url(moodle, .None), path: std.path.join(dir, "announcements.json") },
+        hemo.core.FixtureRoute { url: hemo.moodle.announcements_url(moodle, .Some(options.course_id)), path: std.path.join(dir, "announcements.json") },
+    ])?
+    table.with_ok(hemo.moodle.site_info_url(moodle), site_info_raw)
+}
+
+priv fn dispatch_moodle(
+    moodle: hemo.moodle.Config,
+    options: CliOptions,
+    status_key: hemo.core.MessageKey,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let action = if options.route.action.is_empty() { "courses" } else { options.route.action }
+    if action == "public-config" || action == "config" {
+        return format_envelope_with("moodle", "public-config", status_key, hemo.moodle.get_public_config(moodle)?, options.include_logs, options.compact)
+    }
+    if action == "site-info" || action == "profile" {
+        return format_envelope_with("moodle", "site-info", status_key, hemo.moodle.get_site_info(moodle)?, options.include_logs, options.compact)
+    }
+    if action == "courses" {
+        return format_envelope_with("moodle", "courses", status_key, hemo.moodle.get_courses(moodle)?, options.include_logs, options.compact)
+    }
+    if action == "contents" || action == "sections" {
+        return format_envelope_with("moodle", "contents", status_key, hemo.moodle.get_course_contents(moodle, options.course_id)?, options.include_logs, options.compact)
+    }
+    if action == "files" {
+        let sections = hemo.moodle.get_course_contents(moodle, options.course_id)?
+        return format_envelope_with("moodle", "files", status_key, hemo.moodle.flatten_files(sections), options.include_logs, options.compact)
+    }
+    if action == "assignments" {
+        let filter: Vec<u64> = if options.course_id_explicit { [options.course_id] } else { [] }
+        return format_envelope_with("moodle", "assignments", status_key, hemo.moodle.get_assignments(moodle, filter)?, options.include_logs, options.compact)
+    }
+    if action == "announcements" {
+        let data = if options.course_id_explicit {
+            hemo.moodle.get_course_announcements(moodle, options.course_id)?
+        } else {
+            hemo.moodle.get_announcements(moodle)?
+        }
+        return format_envelope_with("moodle", "announcements", status_key, data, options.include_logs, options.compact)
+    }
+    fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "moodle ${action}")
+}
+
+priv fn run_live_moodle(
+    options: CliOptions,
+) -> str needs {
+    std.sys.Env,
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let base_cfg = resolve_live_moodle_config(options)?
+    if options.route.action == "public-config" || options.route.action == "config" {
+        return provide { hemo.live.Auth.Anonymous } {
+            dispatch_moodle(base_cfg, options, .CliLiveComplete)?
+        }
+    }
+    if std.sys.Env.var("HEMO_MOODLE_TOKEN") is .Some(token) && !token.is_empty() {
+        let session = hemo.core.AuthSession {
+            service_id: "moodle",
+            kind: .BearerToken,
+            token,
+            expires_at_ms: std.u64.MAX,
+        }
+        return provide { hemo.live.Auth.Static(move session) } {
+            dispatch_moodle(base_cfg, options, .CliLiveComplete)?
+        }
+    }
+    let user_opt = std.sys.Env.var("HEMO_CAS_USER")
+    let pass_opt = std.sys.Env.var("HEMO_CAS_PASS")
+    if user_opt is .Some(username) && pass_opt is .Some(password) && !username.is_empty() {
+        return run_moodle_with_cas(base_cfg, username, password, options)?
+    }
+    fail hemo.core.Error.auth_required("set HEMO_MOODLE_TOKEN or HEMO_CAS_USER + HEMO_CAS_PASS")
+}
+
+priv fn run_moodle_with_cas(
+    base_cfg: hemo.moodle.Config,
+    username: str,
+    password: str,
+    options: CliOptions,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let pub_cfg = hemo.moodle.get_public_config(base_cfg)?
+    let cas_url = pub_cfg.cas_login_url ?? "${base_cfg.base_url}/login/index.php?authCAS=CAS"
+    let landed_html = hemo.live.perform_cas_login(cas_url, username, password)?
+    let .Some(sesskey) = hemo.live.extract_moodle_sesskey(landed_html) else {
+        fail hemo.core.Error.cas_rejected("authenticated page did not expose Moodle sesskey")
+    }
+    let ajax_cfg = hemo.moodle.Config {
+        base_url: base_cfg.base_url.clone(),
+        transport: .Ajax,
+        sesskey,
+    }
+    provide { hemo.live.Auth.Anonymous } {
+        dispatch_moodle(ajax_cfg, options, .CliLiveComplete)?
+    }
+}
+
+priv fn resolve_live_moodle_config(
+    options: CliOptions,
+) -> hemo.moodle.Config needs { std.sys.Env } fails { hemo.core.Error } {
+    if !options.base_url.is_empty() {
+        return hemo.moodle.Config { base_url: options.base_url.clone() }
+    }
+    if resolve_university_opt(options)? is .Some(univ) {
+        return univ.moodle_config()?
+    }
+    if std.sys.Env.var("HEMO_MOODLE_URL") is .Some(env_url) && !env_url.is_empty() {
+        return hemo.moodle.Config { base_url: env_url }
+    }
+    fail hemo.core.Error.invalid_input(
+        .ErrorInvalidArgument,
+        "--university <id>, --url, or HEMO_MOODLE_URL is required with --live",
+    )
+}

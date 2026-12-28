@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yannouuuu/Hemo/schema/v1/error.schema.json",
+  "title": "HemoErrorEnvelope",
+  "description": "Structured JSON error envelope written to stderr by hemo-cli on any non-zero exit.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ok",
+    "schema_version",
+    "exit_code",
+    "locale",
+    "kind",
+    "message_key",
+    "status",
+    "detail",
+    "message"
+  ],
+  "properties": {
+    "ok": {
+      "const": false
+    },
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "exit_code": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 7,
+      "description": "1=IoError, 2=InvalidInput, 3=Auth/CAS/AccessDenied, 4=HttpTransport/HttpStatus, 5=Parse, 6=Unsupported, 7=Fixture"
+    },
+    "locale": {
+      "$ref": "#/$defs/Locale"
+    },
+    "kind": {
+      "$ref": "#/$defs/ErrorKind"
+    },
+    "message_key": {
+      "type": "string"
+    },
+    "status": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 599,
+      "description": "Upstream HTTP status code when kind is HttpStatus, otherwise 0."
+    },
+    "detail": {
+      "type": "string",
+      "description": "Diagnostic detail appended to the localized message."
+    },
+    "message": {
+      "type": "string",
+      "description": "Human-readable message localized in the active locale."
+    }
+  },
+  "$defs": {
+    "Locale": {
+      "type": "string",
+      "enum": ["en", "fr"]
+    },
+    "ErrorKind": {
+      "type": "string",
+      "enum": [
+        "HttpTransport",
+        "HttpStatus",
+        "AuthRequired",
+        "AuthExpired",
+        "AccessDenied",
+        "CasRejected",
+        "Parse",
+        "Fixture",
+        "InvalidInput",
+        "Unsupported"
+      ]
+    }
+  }
+}

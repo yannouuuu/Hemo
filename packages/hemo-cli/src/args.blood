@@ -1,40 +1,19 @@
-/// Command-line argument parsing and localized help rendering for `hemo-cli`.
-/// All user-facing help and error text resolves through `hemo.core.I18n`.
+/// Generic service-agnostic CLI argument parser for `hemo-cli`.
+/// Parses `<service> [action]` into a `Route` so adding a new university
+/// service requires zero changes to argument parsing.
 namespace hemo.cli
 
-@derive(Copy, Eq, Show)
-priv enum Command {
-    Help
-    Demo
-    Universities
-    ScodocProbe
-    ScodocInit
-    ScodocSemesters
-    ScodocBulletin
-    ScodocAbsences
-    ScodocHistograms
-    MoodlePublicConfig
-    MoodleSiteInfo
-    MoodleCourses
-    MoodleContents
-    MoodleAssignments
-    MoodleFiles
-    MoodleAnnouncements
-    EntProbe
-    EntDashboard
-    EntApps
-    EntNews
-    EntCourses
-    EntTasks
-    EntBookmarks
-    EntSpaces
-    EntPreferences
+@derive(Eq, Show)
+priv struct Route {
+    service: str
+    action: str
 }
 
 priv struct CliOptions {
-    command: Command
+    route: Route
     locale: hemo.core.Locale
     live: bool
+    json_output: bool
     base_url: str
     university: str
     unit: str
@@ -50,6 +29,7 @@ priv struct CliOptions {
 priv struct ArgParseState {
     locale: hemo.core.Locale
     live: bool = false
+    json_output: bool = false
     base_url: str = ""
     university: str = ""
     unit: str = ""
@@ -75,16 +55,21 @@ priv fn parse_args(
     while i < args.len() {
         i += consume_token(args, i, mut state)?
     }
-    let command = if state.show_help { Command.Help } else { resolve_command(state.positionals)? }
-    let university = if command is .Universities && state.university.is_empty() && state.positionals.len() > 1 {
-        state.positionals[1].clone()
+    let route = if state.show_help {
+        Route { service: "help", action: "" }
+    } else {
+        resolve_route(state.positionals)?
+    }
+    let university = if route.service == "universities" && state.university.is_empty() && !route.action.is_empty() {
+        route.action.clone()
     } else {
         state.university
     }
     CliOptions {
-        command,
+        route,
         locale: state.locale,
         live: state.live,
+        json_output: state.json_output,
         base_url: state.base_url,
         university,
         unit: state.unit,
@@ -94,35 +79,28 @@ priv fn parse_args(
         course_id: state.course_id,
         course_id_explicit: state.course_id_explicit,
         include_logs: state.include_logs,
-        compact: state.compact,
+        compact: state.compact || state.json_output,
     }
 }
 
-/// Returns true when `command` targets the ScoDoc_Notes / Passerelle module.
-priv fn is_scodoc_command(command: Command) -> bool {
-    match command {
-        .ScodocProbe | .ScodocInit | .ScodocSemesters | .ScodocBulletin | .ScodocAbsences | .ScodocHistograms => true
-        _ => false
+/// Best-effort locale scan so argument parse errors honor `--lang <en|fr>`
+/// even when another flag or command fails validation.
+priv fn sniff_locale(args: Vec<str>, fallback: hemo.core.Locale) -> hemo.core.Locale {
+    let i: u64 = 0
+    while i + 1 < args.len() {
+        if args[i] == "--lang" {
+            return hemo.core.Locale.from_str(args[i + 1]) ?? fallback
+        }
+        i += 1
     }
+    fallback
 }
 
-/// Returns true when `command` targets the ENT portal module.
-priv fn is_ent_command(command: Command) -> bool {
-    match command {
-        .EntProbe | .EntDashboard | .EntApps | .EntNews | .EntCourses | .EntTasks | .EntBookmarks | .EntSpaces | .EntPreferences => true
-        _ => false
-    }
-}
-
-/// Renders localized CLI usage instructions using `hemo.core.I18n`.
-priv fn render_help() -> str needs { hemo.core.I18n } {
-    let banner = hemo.core.I18n.translate(.CliBanner)
-    let note = hemo.core.I18n.translate(.CliExperimentalWarning)
-    let header = hemo.core.I18n.translate(.CliUsageHeader)
-    let cmd_label = hemo.core.I18n.translate(.CliUsageCommands)
-    let flags = hemo.core.I18n.translate(.CliUsageFlags)
-    let services = "demo | universities [query] | scodoc <probe|init|semesters|bulletin|absences|histograms> | moodle <public-config|site-info|courses|contents|assignments|files|announcements> | ent <probe|dashboard|apps|news|courses|tasks|bookmarks|spaces|preferences>"
-    "${banner}\n${note}\n\n${header}\n${cmd_label}: ${services}\n${flags}  -u/--university <id>  --unit <id>  --provider <auto|typo3>  --semester <id>  --course <id>\n"
+/// Applies automatic compact machine-readable JSON mode when `stdout` is piped
+/// (`!stdout_is_tty`) or `--json` / `--compact` was explicitly requested.
+priv fn with_effective_compact(move options: CliOptions, stdout_is_tty: bool) -> CliOptions {
+    options.compact = options.compact || options.json_output || !stdout_is_tty
+    options
 }
 
 priv fn consume_token(
@@ -147,6 +125,9 @@ priv fn apply_bool_flag(token: str, mut state: ArgParseState) -> bool {
         true
     } else if token == "--live" {
         state.live = true
+        true
+    } else if token == "--json" {
+        state.json_output = true
         true
     } else if token == "--logs" {
         state.include_logs = true
@@ -205,105 +186,26 @@ priv fn parse_course_id(raw: str) -> u64 fails { hemo.core.Error } {
     }
 }
 
-priv fn resolve_command(positionals: Vec<str>) -> Command fails { hemo.core.Error } {
+priv fn resolve_route(positionals: Vec<str>) -> Route fails { hemo.core.Error } {
     if positionals.is_empty() {
-        return .Demo
+        return Route { service: "demo", action: "" }
     }
     let first = positionals[0]
+    let action = if positionals.len() > 1 { positionals[1].clone() } else { "" }
     if first == "help" {
-        return .Help
+        return Route { service: "help", action: "" }
     }
     if first == "demo" {
-        if positionals.len() > 1 {
-            fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, positionals[1])
+        if !action.is_empty() {
+            fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, action)
         }
-        return .Demo
+        return Route { service: "demo", action: "" }
     }
     if first == "universities" || first == "univs" {
-        return .Universities
+        return Route { service: "universities", action }
     }
-    if first == "scodoc" {
-        return resolve_scodoc_command(positionals)?
-    }
-    if first == "moodle" {
-        return resolve_moodle_command(positionals)?
-    }
-    if first == "ent" {
-        return resolve_ent_command(positionals)?
+    if is_registered_service(first) {
+        return Route { service: first.clone(), action }
     }
     fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, first)
-}
-
-priv fn resolve_scodoc_command(positionals: Vec<str>) -> Command fails { hemo.core.Error } {
-    if positionals.len() < 2 {
-        return .ScodocBulletin
-    }
-    let sub = positionals[1]
-    if sub == "probe" {
-        .ScodocProbe
-    } else if sub == "init" {
-        .ScodocInit
-    } else if sub == "semesters" {
-        .ScodocSemesters
-    } else if sub == "bulletin" {
-        .ScodocBulletin
-    } else if sub == "absences" {
-        .ScodocAbsences
-    } else if sub == "histograms" || sub == "histos" {
-        .ScodocHistograms
-    } else {
-        fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "scodoc $sub")
-    }
-}
-
-priv fn resolve_moodle_command(positionals: Vec<str>) -> Command fails { hemo.core.Error } {
-    if positionals.len() < 2 {
-        return .MoodleCourses
-    }
-    let sub = positionals[1]
-    if sub == "public-config" || sub == "config" {
-        .MoodlePublicConfig
-    } else if sub == "site-info" || sub == "profile" {
-        .MoodleSiteInfo
-    } else if sub == "courses" {
-        .MoodleCourses
-    } else if sub == "contents" || sub == "sections" {
-        .MoodleContents
-    } else if sub == "assignments" {
-        .MoodleAssignments
-    } else if sub == "files" {
-        .MoodleFiles
-    } else if sub == "announcements" {
-        .MoodleAnnouncements
-    } else {
-        fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "moodle $sub")
-    }
-}
-
-priv fn resolve_ent_command(positionals: Vec<str>) -> Command fails { hemo.core.Error } {
-    if positionals.len() < 2 {
-        return .EntDashboard
-    }
-    let sub = positionals[1]
-    if sub == "probe" {
-        .EntProbe
-    } else if sub == "dashboard" || sub == "home" {
-        .EntDashboard
-    } else if sub == "apps" || sub == "applications" {
-        .EntApps
-    } else if sub == "news" || sub == "actualites" {
-        .EntNews
-    } else if sub == "courses" {
-        .EntCourses
-    } else if sub == "tasks" || sub == "todos" {
-        .EntTasks
-    } else if sub == "bookmarks" || sub == "signets" {
-        .EntBookmarks
-    } else if sub == "spaces" || sub == "espaces" {
-        .EntSpaces
-    } else if sub == "preferences" || sub == "prefs" {
-        .EntPreferences
-    } else {
-        fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "ent $sub")
-    }
 }

@@ -186,7 +186,7 @@ blood run hemo.cli.main -- moodle contents --course 101 --lang fr
 | `ent spaces` | Espaces thématiques abonnables + jeton CSRF |
 | `ent preferences` | Préférences de disposition des blocs + jeton CSRF |
 
-**Options globales :** `--live`, `-u` / `--university <id>` (ou `HEMO_UNIVERSITY`), `--unit <id>` (ou `HEMO_SCODOC_UNIT`), `--url <url_base>`, `--provider <auto|typo3>` (ou `HEMO_ENT_PROVIDER`), `--lang <en|fr>` (ou `HEMO_LANG`), `--fixtures <dir>`, `--logs`, `--compact`, `-h` / `--help`.
+**Options globales :** `--live`, `--json` (automatique en pipe), `-u` / `--university <id>` (ou `HEMO_UNIVERSITY`), `--unit <id>` (ou `HEMO_SCODOC_UNIT`), `--url <url_base>`, `--provider <auto|typo3>` (ou `HEMO_ENT_PROVIDER`), `--lang <en|fr>` (ou `HEMO_LANG`), `--fixtures <dir>`, `--logs`, `--compact`, `-h` / `--help`.
 
 </details>
 
@@ -196,6 +196,7 @@ blood run hemo.cli.main -- moodle contents --course 101 --lang fr
 
 | Ressource | Lien |
 |---|---|
+| Utiliser Hemo depuis tout langage (CLI JSON & `quicktype`) | [docs/usage.md](docs/usage.md) · [`schema/`](schema/) |
 | Architecture et câblage des effets (EN) | [docs/architecture.md](docs/architecture.md) |
 | Ajouter un service universitaire (EN) | [docs/adding-a-service.md](docs/adding-a-service.md) |
 | Documentation `hemo-scodoc` | [packages/hemo-scodoc/README.fr.md](packages/hemo-scodoc/README.fr.md) · [EN](packages/hemo-scodoc/README.md) |
@@ -204,7 +205,6 @@ blood run hemo.cli.main -- moodle contents --course 101 --lang fr
 | Documentation `hemo-directory` | [packages/hemo-directory/README.fr.md](packages/hemo-directory/README.fr.md) · [EN](packages/hemo-directory/README.md) |
 | Guide de contribution | [CONTRIBUTING.fr.md](CONTRIBUTING.fr.md) · [EN](CONTRIBUTING.md) |
 | Guide pour agents IA (EN) | [AGENT.md](AGENT.md) |
-| Site web (Next.js + Fumadocs, export statique) | [site/](site/) — EN à `/`, FR à `/fr` · [notes de design](site/DESIGN.md) |
 
 <br>
 

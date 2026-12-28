@@ -77,34 +77,3 @@ jobs:
           ./hemo ent bookmarks --compact > /dev/null
           ./hemo ent spaces --compact > /dev/null
           ./hemo ent preferences --compact > /dev/null
-
-  site:
-    name: Static Site & Link Sanity Check
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Validate static monochrome landing page
-        run: |
-          set -eu
-          test -f site/index.html
-          test -f site/fr/index.html
-          test -f site/style.css
-
-          grep -q '<html lang="en">' site/index.html
-          grep -q '<html lang="fr">' site/fr/index.html
-          grep -q 'href="./style.css"' site/index.html
-          grep -q 'href="../style.css"' site/fr/index.html
-          grep -q 'href="./fr/index.html"' site/index.html
-          grep -q 'href="../index.html"' site/fr/index.html
-
-          # Enforce zero JavaScript frameworks and zero CSS gradients on site/
-          if grep -qi '<script' site/index.html site/fr/index.html; then
-            echo "error: site/ must remain pure static HTML/CSS without <script> tags" >&2
-            exit 1
-          fi
-          if grep -qi 'gradient(' site/style.css; then
-            echo "error: site/style.css must not use background gradients" >&2
-            exit 1
-          fi

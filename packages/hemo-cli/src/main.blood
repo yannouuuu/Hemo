@@ -1,5 +1,7 @@
-/// Entry point for the Hemo CLI supporting both offline synthetic mocks and
-/// live 100% Blood HTTPS/TLS + CAS mode (`--live`).
+/// Universal stateless JSON CLI entry point for Hemo (100% Blood).
+/// Emits machine-readable JSON on `stdout` (`--json`, `--compact`, or
+/// automatically when `stdout` is piped) and structured JSON errors on `stderr`
+/// with deterministic exit codes (`0`..`7`).
 namespace hemo.cli
 
 priv fn detect_default_locale() -> hemo.core.Locale needs { std.sys.Env } {
@@ -10,23 +12,54 @@ priv fn detect_default_locale() -> hemo.core.Locale needs { std.sys.Env } {
     }
 }
 
-priv fn render_error_json(locale: hemo.core.Locale, err: hemo.core.Error) -> str {
-    provide { hemo.core.I18n.Catalog(locale) } {
-        let localized = err.localized()
-        let w = std.json.Writer.new()
-        w.object { mut w =>
-            w.field_bool("ok", false)
-            w.field_str("locale", locale.code())
-            w.field("kind", err.kind)
-            w.field("message_key", err.message_key)
-            w.field_str("message", localized)
+priv fn prepare_options(
+    args: Vec<str>,
+    default_locale: hemo.core.Locale,
+) -> Result<CliOptions, u8> needs { std.sys.Stdio } {
+    match try parse_args(args, default_locale) {
+        .Ok(opt) => .Ok(with_effective_compact(move opt, std.sys.Stdio.is_tty(1)))
+        .Err(err) => {
+            let err_locale = sniff_locale(args, default_locale)
+            std.sys.Stdio.eprintln(render_error_json(err_locale, err))
+            .Err(exit_code_for_error(err))
         }
-        w.finish()
     }
 }
 
-/// Parses arguments, runs either live Blood HTTPS or offline mock handlers,
-/// and writes normalized JSON to stdout.
+priv fn emit_outcome(
+    locale: hemo.core.Locale,
+    outcome: Result<str, hemo.core.Error>,
+) -> u8 needs { std.sys.Stdio } {
+    match outcome {
+        .Ok(output) => try {
+            std.sys.Stdio.write_out_no_sigpipe(output)?
+            0
+        } catch {
+            std.sys.IoError { .. } => 1
+        }
+        .Err(err) => {
+            std.sys.Stdio.eprintln(render_error_json(locale, err))
+            exit_code_for_error(err)
+        }
+    }
+}
+
+/// Offline CLI driver reused by `Stdio.Capture` tests to verify piped JSON,
+/// TTY formatting, and structured `stderr` error envelopes without network caps.
+priv fn run_offline_cli(
+    args: Vec<str>,
+    default_locale: hemo.core.Locale,
+) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let options = match prepare_options(args, default_locale) {
+        .Ok(opt) => opt
+        .Err(code) => return code
+    }
+    let locale = options.locale
+    emit_outcome(locale, try execute(options))
+}
+
+/// Parses arguments, runs live HTTPS/CAS or offline mock handlers, and exits
+/// with a deterministic status code.
 pub fn main() -> u8 needs {
     std.sys.Env,
     std.sys.Fs,
@@ -39,34 +72,21 @@ pub fn main() -> u8 needs {
     std.sys.TlsRoots,
     std.sys.Dns,
 } {
-    let default_locale = detect_default_locale()
-    let args = std.os.args()
-    let parsed = try parse_args(args, default_locale)
-    let options = match parsed {
+    let options = match prepare_options(std.os.args(), detect_default_locale()) {
         .Ok(opt) => opt
-        .Err(err) => {
-            std.sys.Stdio.eprintln(render_error_json(default_locale, err))
-            return 1
-        }
+        .Err(code) => return code
     }
+    let locale = options.locale
+    let is_live = options.live
+        && options.route.service != "help"
+        && options.route.service != "universities"
 
-    let active_locale = options.locale
-    let is_live = options.live && !(options.command is .Help) && !(options.command is .Universities)
-    try {
-        let output = if is_live {
-            provide { std.tasks.PoolTasks } {
-                execute_live(options)?
-            }
-        } else {
-            execute(options)?
+    let outcome = if is_live {
+        provide { std.tasks.PoolTasks } {
+            try execute_live(options)
         }
-        std.sys.Stdio.write_out(output)?
-        0
-    } catch {
-        std.sys.IoError { .. } => 1
-        err => {
-            std.sys.Stdio.eprintln(render_error_json(active_locale, err))
-            1
-        }
+    } else {
+        try execute(options)
     }
+    emit_outcome(locale, outcome)
 }

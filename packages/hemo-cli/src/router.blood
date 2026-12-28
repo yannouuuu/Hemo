@@ -1,0 +1,110 @@
+/// Single plug-and-play service router for `hemo-cli`.
+/// Adding a new university service only requires:
+/// 1. Adding `src/routes/<service>.blood`
+/// 2. Registering its descriptor and mock/live dispatch lines below.
+namespace hemo.cli
+
+priv struct ServiceSpec {
+    name: str
+    actions: str
+}
+
+/// Ordered registry of university service modules exposed by `hemo-cli`.
+priv fn registered_services() -> Vec<ServiceSpec> {
+    [
+        ServiceSpec { name: "scodoc", actions: "probe|init|semesters|bulletin|absences|histograms" },
+        ServiceSpec { name: "moodle", actions: "public-config|site-info|courses|contents|assignments|files|announcements" },
+        ServiceSpec { name: "ent", actions: "probe|dashboard|apps|news|courses|tasks|bookmarks|spaces|preferences" },
+    ]
+}
+
+priv fn is_registered_service(name: str) -> bool {
+    for spec in registered_services() {
+        if spec.name == name { return true }
+    }
+    false
+}
+
+/// Renders localized CLI usage instructions dynamically from `registered_services()`.
+priv fn render_help() -> str needs { hemo.core.I18n } {
+    let banner = hemo.core.I18n.translate(.CliBanner)
+    let note = hemo.core.I18n.translate(.CliExperimentalWarning)
+    let header = hemo.core.I18n.translate(.CliUsageHeader)
+    let cmd_label = hemo.core.I18n.translate(.CliUsageCommands)
+    let flags = hemo.core.I18n.translate(.CliUsageFlags)
+    let services = build_commands_summary()
+    "${banner}\n${note}\n\n${header}\n${cmd_label}: ${services}\n${flags}  -u/--university <id>  --unit <id>  --provider <auto|typo3>  --semester <id>  --course <id>\n"
+}
+
+priv fn build_commands_summary() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("demo | universities [query]")
+    for spec in registered_services() {
+        out.push_str(" | ")
+        out.push_str(spec.name)
+        out.push_str(" <")
+        out.push_str(spec.actions)
+        out.push_str(">")
+    }
+    out.to_str() ?? "demo"
+}
+
+/// Merges synthetic offline fixture tables from every registered service route.
+priv fn build_all_mock_http(
+    options: CliOptions,
+) -> hemo.core.MockHttpTable needs { std.sys.Fs } fails { hemo.core.Error } {
+    let scodoc_table = build_scodoc_mock_http(options)?
+    let moodle_table = build_moodle_mock_http(options)?
+    let ent_table = build_ent_mock_http(options)?
+    scodoc_table.merge(move moodle_table).merge(move ent_table)
+}
+
+/// Builds the synthetic offline auth table for all registered service routes.
+priv fn build_all_mock_auth() -> hemo.core.AuthTable {
+    hemo.core.AuthTable.new()
+        .with_session(scodoc_mock_session())
+        .with_session(moodle_mock_session())
+        .with_session(ent_mock_session())
+}
+
+/// Dispatches an offline mock command to the registered service route.
+priv fn dispatch_service_mock(
+    options: CliOptions,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let svc = options.route.service
+    if svc == "scodoc" { return dispatch_scodoc(scodoc_mock_config(), options, .CliDemoComplete)? }
+    if svc == "moodle" { return dispatch_moodle(moodle_mock_config(), options, .CliDemoComplete)? }
+    if svc == "ent" { return dispatch_ent(ent_mock_config(options.ent_provider), options, .CliDemoComplete)? }
+    fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, svc)
+}
+
+/// Dispatches a live HTTPS/CAS command to the registered service route.
+priv fn dispatch_service_live(
+    options: CliOptions,
+) -> str needs {
+    std.sys.Env,
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let svc = options.route.service
+    if svc == "scodoc" { return run_live_scodoc(options)? }
+    if svc == "moodle" { return run_live_moodle(options)? }
+    if svc == "ent" { return run_live_ent(options)? }
+    fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, svc)
+}

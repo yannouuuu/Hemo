@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yannouuuu/Hemo/schema/v1/directory.schema.json",
+  "title": "HemoDirectoryEnvelope",
+  "description": "JSON stdout contract for `hemo universities [query]`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ok",
+    "schema_version",
+    "locale",
+    "status",
+    "service",
+    "command",
+    "cache",
+    "data"
+  ],
+  "properties": {
+    "ok": { "const": true },
+    "schema_version": { "type": "string", "const": "1.0" },
+    "locale": { "$ref": "#/$defs/Locale" },
+    "status": { "type": "string" },
+    "service": { "const": "directory" },
+    "command": { "const": "universities" },
+    "cache": { "$ref": "#/$defs/CacheStats" },
+    "logs": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/LogEntry" }
+    },
+    "data": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/University" }
+    }
+  },
+  "$defs": {
+    "Locale": { "type": "string", "enum": ["en", "fr"] },
+    "CacheStats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hits", "misses", "puts"],
+      "properties": {
+        "hits": { "type": "integer", "minimum": 0 },
+        "misses": { "type": "integer", "minimum": 0 },
+        "puts": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "LogEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "timestamp_ms", "key", "context", "message"],
+      "properties": {
+        "level": { "type": "string", "enum": ["Debug", "Info", "Warn", "Error"] },
+        "timestamp_ms": { "type": "integer", "minimum": 0 },
+        "key": { "type": "string" },
+        "context": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    },
+    "ProviderKind": { "type": "string", "enum": ["Auto", "Typo3Portal"] },
+    "EndpointPaths": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["login", "logout", "apps", "news", "courses", "spaces", "preferences"],
+      "properties": {
+        "login": { "type": "string" },
+        "logout": { "type": "string" },
+        "apps": { "type": "string" },
+        "news": { "type": "string" },
+        "courses": { "type": "string" },
+        "spaces": { "type": "string" },
+        "preferences": { "type": "string" }
+      }
+    },
+    "EntPreset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base_url", "provider", "paths"],
+      "properties": {
+        "base_url": { "type": "string" },
+        "provider": { "$ref": "#/$defs/ProviderKind" },
+        "paths": { "$ref": "#/$defs/EndpointPaths" }
+      }
+    },
+    "MoodlePreset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base_url"],
+      "properties": {
+        "base_url": { "type": "string" }
+      }
+    },
+    "ScodocUnit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "base_url"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "base_url": { "type": "string" }
+      }
+    },
+    "University": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "aliases", "name", "country", "city", "ent", "moodle", "scodoc_units"],
+      "properties": {
+        "id": { "type": "string" },
+        "aliases": { "type": "array", "items": { "type": "string" } },
+        "name": { "type": "string" },
+        "country": { "type": "string" },
+        "city": { "type": "string" },
+        "ent": { "oneOf": [{ "$ref": "#/$defs/EntPreset" }, { "type": "null" }] },
+        "moodle": { "oneOf": [{ "$ref": "#/$defs/MoodlePreset" }, { "type": "null" }] },
+        "scodoc_units": { "type": "array", "items": { "$ref": "#/$defs/ScodocUnit" } }
+      }
+    }
+  }
+}

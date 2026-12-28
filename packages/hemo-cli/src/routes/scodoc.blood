@@ -1,0 +1,186 @@
+/// ScoDoc_Notes / Passerelle route adapter for `hemo-cli` (mock + `--live`).
+namespace hemo.cli
+
+@derive(std.Json)
+priv struct ScodocProbeResult {
+    base_url: str
+    auth_redirect_url: Option<str>
+}
+
+priv fn scodoc_mock_config() -> hemo.scodoc.Config {
+    hemo.scodoc.Config { base_url: "https://scodoc.mock.local", cache_ttl_ms: 300_000 }
+}
+
+priv fn scodoc_mock_session() -> hemo.core.AuthSession {
+    hemo.core.AuthSession {
+        service_id: "scodoc",
+        kind: .CookieJar,
+        token: "PHPSESSID=synthetic-scodoc-demo",
+        expires_at_ms: 9_999_999_999_000,
+    }
+}
+
+priv fn build_scodoc_mock_http(
+    options: CliOptions,
+) -> hemo.core.MockHttpTable needs { std.sys.Fs } fails { hemo.core.Error } {
+    let scodoc = scodoc_mock_config()
+    let dir = std.path.join(options.fixtures_dir, "scodoc")
+    let sem_id = if options.semester_id.is_empty() { "142" } else { options.semester_id }
+    hemo.core.load_mock_routes([
+        hemo.core.FixtureRoute { url: hemo.scodoc.first_connection_url(scodoc), path: std.path.join(dir, "init.json") },
+        hemo.core.FixtureRoute { url: hemo.scodoc.semesters_url(scodoc), path: std.path.join(dir, "semesters.json") },
+        hemo.core.FixtureRoute { url: hemo.scodoc.bulletin_url(scodoc, sem_id), path: std.path.join(dir, "bulletin.json") },
+        hemo.core.FixtureRoute { url: hemo.scodoc.semester_histograms_url(scodoc, sem_id), path: std.path.join(dir, "histograms.json") },
+    ])?
+}
+
+priv fn dispatch_scodoc(
+    scodoc: hemo.scodoc.Config,
+    options: CliOptions,
+    status_key: hemo.core.MessageKey,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let action = if options.route.action.is_empty() { "bulletin" } else { options.route.action }
+    if action == "probe" {
+        let data = ScodocProbeResult {
+            base_url: scodoc.base_url.clone(),
+            auth_redirect_url: hemo.scodoc.discover_auth_redirect(scodoc)?,
+        }
+        return format_envelope_with("scodoc", "probe", status_key, data, options.include_logs, options.compact)
+    }
+    if action == "init" {
+        return format_envelope_with("scodoc", "init", status_key, hemo.scodoc.get_initial_session(scodoc)?, options.include_logs, options.compact)
+    }
+    if action == "semesters" {
+        return format_envelope_with("scodoc", "semesters", status_key, hemo.scodoc.list_semesters(scodoc)?, options.include_logs, options.compact)
+    }
+    if action == "bulletin" {
+        let sem_id = resolve_target_semester(scodoc, options.semester_id)?
+        return format_envelope_with("scodoc", "bulletin", status_key, hemo.scodoc.fetch_bulletin(scodoc, sem_id)?, options.include_logs, options.compact)
+    }
+    if action == "absences" {
+        let sem_id = resolve_target_semester(scodoc, options.semester_id)?
+        return format_envelope_with("scodoc", "absences", status_key, hemo.scodoc.fetch_absences(scodoc, sem_id)?, options.include_logs, options.compact)
+    }
+    if action == "histograms" || action == "histos" {
+        let sem_id = resolve_target_semester(scodoc, options.semester_id)?
+        return format_envelope_with("scodoc", "histograms", status_key, hemo.scodoc.fetch_semester_histograms(scodoc, sem_id)?, options.include_logs, options.compact)
+    }
+    fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "scodoc ${action}")
+}
+
+priv fn resolve_target_semester(
+    scodoc: hemo.scodoc.Config,
+    explicit_id: str,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Auth,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    if !explicit_id.is_empty() { return explicit_id.clone() }
+    let semesters = hemo.scodoc.list_semesters(scodoc)?
+    if semesters.is_empty() {
+        fail hemo.core.Error.parse("no semesters available for student session")
+    }
+    semesters[semesters.len() - 1].id.clone()
+}
+
+priv fn run_live_scodoc(
+    options: CliOptions,
+) -> str needs {
+    std.sys.Env,
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let scodoc_cfg = resolve_live_scodoc_config(options)?
+    if options.route.action == "probe" {
+        return provide { hemo.live.Auth.Anonymous } {
+            dispatch_scodoc(scodoc_cfg, options, .CliLiveComplete)?
+        }
+    }
+    if std.sys.Env.var("HEMO_SCODOC_TOKEN") is .Some(token) && !token.is_empty() {
+        return run_scodoc_with_static(scodoc_cfg, .BearerToken, token, options)?
+    }
+    if std.sys.Env.var("HEMO_SCODOC_COOKIE") is .Some(cookie) && !cookie.is_empty() {
+        return run_scodoc_with_static(scodoc_cfg, .CookieJar, cookie, options)?
+    }
+    let user_opt = std.sys.Env.var("HEMO_CAS_USER")
+    let pass_opt = std.sys.Env.var("HEMO_CAS_PASS")
+    if user_opt is .Some(username) && pass_opt is .Some(password) && !username.is_empty() {
+        if hemo.scodoc.discover_auth_redirect(scodoc_cfg)? is .Some(auth_url) {
+            let _ = hemo.live.perform_cas_login(auth_url, username, password)?
+        }
+        return provide { hemo.live.Auth.Anonymous } {
+            dispatch_scodoc(scodoc_cfg, options, .CliLiveComplete)?
+        }
+    }
+    fail hemo.core.Error.auth_required("set HEMO_CAS_USER + HEMO_CAS_PASS, HEMO_SCODOC_TOKEN, or HEMO_SCODOC_COOKIE")
+}
+
+priv fn run_scodoc_with_static(
+    scodoc_cfg: hemo.scodoc.Config,
+    kind: hemo.core.AuthKind,
+    secret: str,
+    options: CliOptions,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let session = hemo.core.AuthSession {
+        service_id: "scodoc",
+        kind,
+        token: secret.clone(),
+        expires_at_ms: std.u64.MAX,
+    }
+    provide { hemo.live.Auth.Static(move session) } {
+        dispatch_scodoc(scodoc_cfg, options, .CliLiveComplete)?
+    }
+}
+
+priv fn resolve_live_scodoc_config(
+    options: CliOptions,
+) -> hemo.scodoc.Config needs { std.sys.Env } fails { hemo.core.Error } {
+    if !options.base_url.is_empty() {
+        return hemo.scodoc.Config { base_url: options.base_url.clone() }
+    }
+    if resolve_university_opt(options)? is .Some(univ) {
+        let unit = if !options.unit.is_empty() {
+            options.unit.clone()
+        } else {
+            std.sys.Env.var("HEMO_SCODOC_UNIT") ?? ""
+        }
+        return univ.scodoc_config(unit)?
+    }
+    if std.sys.Env.var("HEMO_SCODOC_URL") is .Some(env_url) && !env_url.is_empty() {
+        return hemo.scodoc.Config { base_url: env_url }
+    }
+    fail hemo.core.Error.invalid_input(
+        .ErrorInvalidArgument,
+        "--university <id>, --url, or HEMO_SCODOC_URL is required with --live",
+    )
+}

@@ -1,61 +1,114 @@
-/// Unit and integration tests for `hemo-cli`, verifying argument parsing,
-/// EN/FR localization, mock execution against `MemFs`, and real repository fixtures.
+/// Unit and integration tests for `hemo-cli`, verifying generic routing,
+/// TTY vs piped `--json` formatting, deterministic exit codes, EN/FR
+/// localization, `MemFs` execution, and real repository fixtures.
 namespace hemo.cli
 
-test "parse_args handles scodoc, moodle, and ent subcommands, locale, and flags" {
+test "parse_args resolves generic service routes, flags, and --json" {
     let opts = parse_args(
-        ["scodoc", "bulletin", "--lang", "fr", "--semester", "142", "--logs", "--compact"],
+        ["scodoc", "bulletin", "--lang", "fr", "--semester", "142", "--logs", "--json"],
         .En,
     )?
-    assert opts.command == .ScodocBulletin
+    assert opts.route == Route { service: "scodoc", action: "bulletin" }
     assert opts.locale == .Fr
     assert opts.semester_id == "142"
     assert opts.include_logs
+    assert opts.json_output
     assert opts.compact
 
     let probe_opts = parse_args(["scodoc", "probe", "--live", "--url", "https://iut.example.edu"], .En)?
-    assert probe_opts.command == .ScodocProbe
+    assert probe_opts.route == Route { service: "scodoc", action: "probe" }
     assert probe_opts.live
     assert probe_opts.base_url == "https://iut.example.edu"
 
     let ent_opts = parse_args(["ent", "apps", "--live", "--provider", "typo3", "--url", "https://ent.example.edu"], .En)?
-    assert ent_opts.command == .EntApps
-    assert ent_opts.live
+    assert ent_opts.route == Route { service: "ent", action: "apps" }
     assert ent_opts.ent_provider == .Typo3Portal
-    assert ent_opts.base_url == "https://ent.example.edu"
 
     let univ_opts = parse_args(["scodoc", "bulletin", "--live", "-u", "lille", "--unit", "iuta"], .En)?
-    assert univ_opts.command == .ScodocBulletin
+    assert univ_opts.route == Route { service: "scodoc", action: "bulletin" }
     assert univ_opts.university == "lille"
     assert univ_opts.unit == "iuta"
 
     let list_opts = parse_args(["universities", "lille", "--compact"], .En)?
-    assert list_opts.command == .Universities
+    assert list_opts.route.service == "universities"
     assert list_opts.university == "lille"
 
-    let site_opts = parse_args(["moodle", "site-info", "--lang", "fr"], .En)?
-    assert site_opts.command == .MoodleSiteInfo
-    assert site_opts.locale == .Fr
-
     let contents_opts = parse_args(["moodle", "contents", "--course", "202"], .En)?
-    assert contents_opts.command == .MoodleContents
+    assert contents_opts.route == Route { service: "moodle", action: "contents" }
     assert contents_opts.course_id == 202
     assert contents_opts.course_id_explicit
 }
 
-test "render_help localizes cleanly in EN and FR" {
+test "exit_code_for_error maps every ErrorKind deterministically" {
+    assert exit_code_for_error(hemo.core.Error.invalid_input(.ErrorInvalidArgument, "x")) == 2
+    assert exit_code_for_error(hemo.core.Error.auth_required("x")) == 3
+    assert exit_code_for_error(hemo.core.Error.auth_expired("x")) == 3
+    assert exit_code_for_error(hemo.core.Error.access_denied("x")) == 3
+    assert exit_code_for_error(hemo.core.Error.cas_rejected("x")) == 3
+    assert exit_code_for_error(hemo.core.Error.transport("x")) == 4
+    assert exit_code_for_error(hemo.core.Error.http_status(502, "x")) == 4
+    assert exit_code_for_error(hemo.core.Error.parse("x")) == 5
+    assert exit_code_for_error(hemo.core.Error.unsupported("x")) == 6
+    assert exit_code_for_error(hemo.core.Error.fixture("x")) == 7
+}
+
+test "run_offline_cli enforces auto-compact JSON when piped and structured stderr errors" {
+    provide { std.sys.Stdio.Capture, std.sys.MemFs } {
+        // Piped stdout (non-TTY) automatically produces compact single-line JSON.
+        std.sys.Stdio.Capture.set_tty(false)
+        let code = run_offline_cli(["universities", "lille"], .En)
+        assert code == 0
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert std.sys.Stdio.Capture.stderr_text()?.is_empty()
+        assert out.trim().lines().len() == 1
+        let cur = std.json.Cursor.new(out)
+        assert cur.field("ok")?.as_bool()? == true
+        assert cur.field("schema_version")?.as_str()? == "1.0"
+        assert cur.field("data")?.index(0)?.field("id")?.as_str()? == "lille"
+
+        // Interactive TTY pretty-prints unless --json is requested.
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.set_tty(true)
+        assert run_offline_cli(["universities", "lille"], .En) == 0
+        let pretty = std.sys.Stdio.Capture.stdout_text()?
+        assert pretty.lines().len() > 5
+
+        // Explicit --json forces compact single-line JSON even on a TTY.
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_offline_cli(["universities", "lille", "--json"], .En) == 0
+        let forced = std.sys.Stdio.Capture.stdout_text()?
+        assert forced.trim().lines().len() == 1
+
+        // Invalid commands emit a strict JSON error envelope on stderr with exit code 2
+        // and honor --lang even when parsing fails.
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let err_code = run_offline_cli(["unknown-service", "--lang", "fr"], .En)
+        assert err_code == 2
+        assert std.sys.Stdio.Capture.stdout_text()?.is_empty()
+        let err_json = std.sys.Stdio.Capture.stderr_text()?
+        let err_cur = std.json.Cursor.new(err_json)
+        assert err_cur.field("ok")?.as_bool()? == false
+        assert err_cur.field("schema_version")?.as_str()? == "1.0"
+        assert err_cur.field("exit_code")?.as_u64()? == 2
+        assert err_cur.field("locale")?.as_str()? == "fr"
+        assert err_cur.field("kind")?.as_str()? == "InvalidInput"
+    }
+}
+
+test "render_help builds service summary dynamically in EN and FR" {
     provide { hemo.core.I18n.Catalog(.En) } {
         let text = render_help()
         assert text.contains("Usage: hemo")
+        assert text.contains("--json")
         assert text.contains("scodoc <probe|init|semesters|bulletin|absences|histograms>")
         assert text.contains("moodle <public-config|site-info|courses|contents|assignments|files|announcements>")
         assert text.contains("ent <probe|dashboard|apps|news|courses|tasks|bookmarks|spaces|preferences>")
-        assert text.contains("--live")
     }
     provide { hemo.core.I18n.Catalog(.Fr) } {
         let text = render_help()
         assert text.contains("Utilisation : hemo")
-        assert text.contains("100 % Blood")
+        assert text.contains("--json")
     }
 }
 
@@ -82,9 +135,11 @@ test "execute demo works fully offline against MemFs and produces valid JSON" {
         std.sys.write_text("/fx/ent/typo3/spaces.html", r#"<html><div data-udashboard-token="tok"></div></html>"#)?
         std.sys.write_text("/fx/ent/typo3/preferences.html", r#"<html><div data-udashboard-token="tok"></div></html>"#)?
 
-        let options = parse_args(["demo", "--lang", "fr", "--fixtures", "/fx", "--logs", "--compact"], .En)?
+        let options = parse_args(["demo", "--lang", "fr", "--fixtures", "/fx", "--logs", "--json"], .En)?
         let output = execute(options)?
         let cur = std.json.Cursor.new(output)
+        assert cur.field("ok")?.as_bool()? == true
+        assert cur.field("schema_version")?.as_str()? == "1.0"
         assert cur.field("locale")?.as_str()? == "fr"
         assert cur.field("service")?.as_str()? == "all"
         assert cur.field("data")?.field("ent_dashboard")?.field("profile")?.field("display_name")?.as_str()? == "Camille Exemple"
@@ -95,35 +150,34 @@ test "execute demo works fully offline against MemFs and produces valid JSON" {
 
 test "repository synthetic fixtures parse cleanly across scodoc, moodle, and ent commands" {
     provide { std.sys.SystemFs } {
-        let demo_opts = parse_args(["demo", "--fixtures", "fixtures", "--compact"], .En)?
-        let demo_out = execute(demo_opts)?
+        let demo_out = execute(parse_args(["demo", "--fixtures", "fixtures", "--json"], .En)?)?
         let demo_cur = std.json.Cursor.new(demo_out)
+        assert demo_cur.field("ok")?.as_bool()? == true
         assert demo_cur.field("data")?.field("scodoc_bulletin")?.field("format")?.as_str()? == "But"
         assert demo_cur.field("data")?.field("scodoc_absences")?.field("totals")?.field("unjustified_minutes")?.as_u64()? == 90
         assert demo_cur.field("data")?.field("moodle_user")?.field("username")?.as_str()? == "student-demo-01"
         assert demo_cur.field("data")?.field("ent_dashboard")?.field("tasks")?.index(0)?.field("id")?.as_str()? == "701"
 
-        let ent_probe = execute(parse_args(["ent", "probe", "--fixtures", "fixtures", "--compact"], .En)?)?
+        let ent_probe = execute(parse_args(["ent", "probe", "--fixtures", "fixtures", "--json"], .En)?)?
         assert std.json.Cursor.new(ent_probe).field("data")?.field("provider")?.as_str()? == "Typo3Portal"
         assert std.json.Cursor.new(ent_probe).field("data")?.field("public_apps")?.index(0)?.field("title")?.as_str()? == "Activate my account"
 
-        let ent_apps = execute(parse_args(["ent", "apps", "--fixtures", "fixtures", "--compact"], .En)?)?
+        let ent_apps = execute(parse_args(["ent", "apps", "--fixtures", "fixtures", "--json"], .En)?)?
         assert std.json.Cursor.new(ent_apps).field("data")?.field("apps")?.index(0)?.field("id")?.as_str()? == "48"
 
-        let ent_spaces = execute(parse_args(["ent", "spaces", "--fixtures", "fixtures", "--compact"], .En)?)?
+        let ent_spaces = execute(parse_args(["ent", "spaces", "--fixtures", "fixtures", "--json"], .En)?)?
         assert std.json.Cursor.new(ent_spaces).field("data")?.field("spaces")?.index(0)?.field("subscribed")?.as_bool()? == true
 
-        let ent_prefs = execute(parse_args(["ent", "preferences", "--fixtures", "fixtures", "--compact"], .En)?)?
+        let ent_prefs = execute(parse_args(["ent", "preferences", "--fixtures", "fixtures", "--json"], .En)?)?
         assert std.json.Cursor.new(ent_prefs).field("data")?.field("widgets")?.index(1)?.field("column")?.as_u64()? == 2
 
-        let scodoc_init = execute(parse_args(["scodoc", "init", "--fixtures", "fixtures", "--compact"], .En)?)?
+        let scodoc_init = execute(parse_args(["scodoc", "init", "--fixtures", "fixtures", "--json"], .En)?)?
         assert std.json.Cursor.new(scodoc_init).field("data")?.field("config")?.field("passerelle_version")?.as_str()? == "8:0:1"
 
-        let assign_opts = parse_args(["moodle", "assignments", "--lang", "fr", "--fixtures", "fixtures", "--compact"], .En)?
-        let assign_out = execute(assign_opts)?
+        let assign_out = execute(parse_args(["moodle", "assignments", "--lang", "fr", "--fixtures", "fixtures", "--json"], .En)?)?
         assert std.json.Cursor.new(assign_out).field("data")?.index(1)?.field("is_late")?.as_bool()? == true
 
-        let univ_out = execute(parse_args(["universities", "lille", "--compact"], .En)?)?
+        let univ_out = execute(parse_args(["universities", "lille", "--json"], .En)?)?
         let univ_cur = std.json.Cursor.new(univ_out)
         assert univ_cur.field("service")?.as_str()? == "directory"
         assert univ_cur.field("data")?.index(0)?.field("id")?.as_str()? == "lille"

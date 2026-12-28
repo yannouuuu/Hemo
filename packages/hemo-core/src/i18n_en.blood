@@ -32,7 +32,7 @@ priv fn translate_en(key: MessageKey) -> str {
         .CliExperimentalWarning => "Built in Blood with swappable live HTTPS/CAS and offline mock effect layers."
         .CliUsageHeader => "Usage: hemo <command> [options]"
         .CliUsageCommands => "Commands"
-        .CliUsageFlags => "Options: --live  --url <base_url>  --lang <en|fr>  --fixtures <dir>  --logs  --compact  -h/--help"
+        .CliUsageFlags => "Options: --live  --json  --url <base_url>  --lang <en|fr>  --fixtures <dir>  --logs  --compact  -h/--help"
         .CliDemoComplete => "Mock demo completed"
         .CliLiveComplete => "Live Blood HTTPS request completed"
     }

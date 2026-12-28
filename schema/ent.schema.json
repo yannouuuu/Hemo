@@ -1,0 +1,299 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yannouuuu/Hemo/schema/v1/ent.schema.json",
+  "title": "HemoEntEnvelope",
+  "description": "JSON stdout contract for `hemo ent <probe|dashboard|apps|news|courses|tasks|bookmarks|spaces|preferences>`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ok",
+    "schema_version",
+    "locale",
+    "status",
+    "service",
+    "command",
+    "cache",
+    "data"
+  ],
+  "properties": {
+    "ok": { "const": true },
+    "schema_version": { "type": "string", "const": "1.0" },
+    "locale": { "$ref": "#/$defs/Locale" },
+    "status": { "type": "string" },
+    "service": { "const": "ent" },
+    "command": {
+      "type": "string",
+      "enum": [
+        "probe",
+        "dashboard",
+        "apps",
+        "news",
+        "courses",
+        "tasks",
+        "bookmarks",
+        "spaces",
+        "preferences"
+      ]
+    },
+    "cache": { "$ref": "#/$defs/CacheStats" },
+    "logs": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/LogEntry" }
+    },
+    "data": {
+      "oneOf": [
+        { "$ref": "#/$defs/PortalInfo" },
+        { "$ref": "#/$defs/Dashboard" },
+        { "$ref": "#/$defs/AppCatalog" },
+        { "type": "array", "items": { "$ref": "#/$defs/NewsItem" } },
+        { "type": "array", "items": { "$ref": "#/$defs/MoodleCourseLink" } },
+        { "type": "array", "items": { "$ref": "#/$defs/TodoTask" } },
+        { "type": "array", "items": { "$ref": "#/$defs/Bookmark" } },
+        { "$ref": "#/$defs/SpaceCatalog" },
+        { "$ref": "#/$defs/DashboardPreferences" }
+      ]
+    }
+  },
+  "$defs": {
+    "Locale": { "type": "string", "enum": ["en", "fr"] },
+    "CacheStats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hits", "misses", "puts"],
+      "properties": {
+        "hits": { "type": "integer", "minimum": 0 },
+        "misses": { "type": "integer", "minimum": 0 },
+        "puts": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "LogEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "timestamp_ms", "key", "context", "message"],
+      "properties": {
+        "level": { "type": "string", "enum": ["Debug", "Info", "Warn", "Error"] },
+        "timestamp_ms": { "type": "integer", "minimum": 0 },
+        "key": { "type": "string" },
+        "context": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    },
+    "ProviderKind": { "type": "string", "enum": ["Auto", "Typo3Portal"] },
+    "ProviderCapabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dashboard",
+        "apps",
+        "favorites_write",
+        "news",
+        "moodle_links",
+        "tasks_crud",
+        "bookmarks_crud",
+        "spaces_crud",
+        "layout_write"
+      ],
+      "properties": {
+        "dashboard": { "type": "boolean" },
+        "apps": { "type": "boolean" },
+        "favorites_write": { "type": "boolean" },
+        "news": { "type": "boolean" },
+        "moodle_links": { "type": "boolean" },
+        "tasks_crud": { "type": "boolean" },
+        "bookmarks_crud": { "type": "boolean" },
+        "spaces_crud": { "type": "boolean" },
+        "layout_write": { "type": "boolean" }
+      }
+    },
+    "PortalInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "capabilities", "title", "login_url", "public_apps"],
+      "properties": {
+        "provider": { "$ref": "#/$defs/ProviderKind" },
+        "capabilities": { "$ref": "#/$defs/ProviderCapabilities" },
+        "title": { "type": "string" },
+        "login_url": { "type": "string" },
+        "public_apps": { "type": "array", "items": { "$ref": "#/$defs/AppEntry" } }
+      }
+    },
+    "UserProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["display_name", "authenticated"],
+      "properties": {
+        "display_name": { "type": "string" },
+        "authenticated": { "type": "boolean" }
+      }
+    },
+    "DashboardWidget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" }
+      }
+    },
+    "AppCategory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" }
+      }
+    },
+    "AppEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "url",
+        "icon_url",
+        "description",
+        "fiche_url",
+        "category_id",
+        "category_name",
+        "is_favorite"
+      ],
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "url": { "type": "string" },
+        "icon_url": { "type": "string" },
+        "description": { "type": "string" },
+        "fiche_url": { "type": "string" },
+        "category_id": { "type": "string" },
+        "category_name": { "type": "string" },
+        "is_favorite": { "type": "boolean" }
+      }
+    },
+    "AppCatalog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["favorites", "categories", "apps"],
+      "properties": {
+        "favorites": { "type": "array", "items": { "$ref": "#/$defs/AppEntry" } },
+        "categories": { "type": "array", "items": { "$ref": "#/$defs/AppCategory" } },
+        "apps": { "type": "array", "items": { "$ref": "#/$defs/AppEntry" } }
+      }
+    },
+    "NewsItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "url", "category", "category_initial", "image_url", "is_featured"],
+      "properties": {
+        "title": { "type": "string" },
+        "url": { "type": "string" },
+        "category": { "type": "string" },
+        "category_initial": { "type": "string" },
+        "image_url": { "type": "string" },
+        "is_featured": { "type": "boolean" }
+      }
+    },
+    "MoodleCourseLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["course_id", "title", "url"],
+      "properties": {
+        "course_id": { "type": ["integer", "null"], "minimum": 0 },
+        "title": { "type": "string" },
+        "url": { "type": "string" }
+      }
+    },
+    "TodoTask": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "done", "color", "reminder_timestamp"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "done": { "type": "boolean" },
+        "color": { "type": "string" },
+        "reminder_timestamp": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "Bookmark": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "page_id", "title", "url"],
+      "properties": {
+        "id": { "type": "string" },
+        "page_id": { "type": "string" },
+        "title": { "type": "string" },
+        "url": { "type": "string" }
+      }
+    },
+    "ThematicSpace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "url", "icon_url", "subscribed"],
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "url": { "type": "string" },
+        "icon_url": { "type": "string" },
+        "subscribed": { "type": "boolean" }
+      }
+    },
+    "SpaceCatalog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["csrf_token", "spaces"],
+      "properties": {
+        "csrf_token": { "type": "string" },
+        "spaces": { "type": "array", "items": { "$ref": "#/$defs/ThematicSpace" } }
+      }
+    },
+    "WidgetPreference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["uid", "name", "column", "position"],
+      "properties": {
+        "uid": { "type": "string" },
+        "name": { "type": "string" },
+        "column": { "type": "integer", "minimum": 0 },
+        "position": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "DashboardPreferences": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["csrf_token", "widgets"],
+      "properties": {
+        "csrf_token": { "type": "string" },
+        "widgets": { "type": "array", "items": { "$ref": "#/$defs/WidgetPreference" } }
+      }
+    },
+    "Dashboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "profile",
+        "widgets",
+        "favorite_apps",
+        "news",
+        "moodle_courses",
+        "tasks",
+        "bookmarks",
+        "reorder_token",
+        "reorder_url"
+      ],
+      "properties": {
+        "provider": { "$ref": "#/$defs/ProviderKind" },
+        "profile": { "$ref": "#/$defs/UserProfile" },
+        "widgets": { "type": "array", "items": { "$ref": "#/$defs/DashboardWidget" } },
+        "favorite_apps": { "type": "array", "items": { "$ref": "#/$defs/AppEntry" } },
+        "news": { "type": "array", "items": { "$ref": "#/$defs/NewsItem" } },
+        "moodle_courses": { "type": "array", "items": { "$ref": "#/$defs/MoodleCourseLink" } },
+        "tasks": { "type": "array", "items": { "$ref": "#/$defs/TodoTask" } },
+        "bookmarks": { "type": "array", "items": { "$ref": "#/$defs/Bookmark" } },
+        "reorder_token": { "type": "string" },
+        "reorder_url": { "type": "string" }
+      }
+    }
+  }
+}

@@ -1,16 +1,16 @@
 # Adding a New University Service Module
 
-Hemo is structured so adding a new university service (for example, `hemo-timetable` for ADE/iCal schedules or `hemo-card` for campus card balances) touches zero code in `hemo-scodoc`, `hemo-moodle`, or `hemo-core` — and automatically works in both live HTTPS (`hemo-live`) and offline mock (`hemo-core`) modes.
+Adding a new university service (e.g. `hemo-edt`, `hemo-izly`) touches **zero** code in `hemo-core` or sibling services, and automatically works in both live HTTPS (`hemo-live`) and offline mock (`hemo-core`) modes.
 
-## Step-by-Step Guide
+## 5-Step Checklist
 
-### 1. Create the package directory and manifest
+### 1. Create `packages/hemo-<name>/` from the standard structure
 
-Create `packages/hemo-<service>/package.blood` with `caps: []` and a single path dependency on `hemo-core`:
+Create `packages/hemo-<name>/package.blood` with `caps: []` and a single path dependency on `../hemo-core`, then register `"packages/hemo-<name>"` in root [`workspace.blood`](../workspace.blood):
 
 ```blood
 Package {
-    name: "hemo-timetable"
+    name: "hemo-edt"
     caps: []
     deps: [
         Dep { name: "hemo-core", source: .Path { path: "../hemo-core" }, caps: [] }
@@ -18,37 +18,32 @@ Package {
 }
 ```
 
-Register it in root `workspace.blood`.
+Organize `packages/hemo-<name>/src/` cleanly under `namespace hemo.<name>`:
 
-### 2. Define normalized strict types (`src/types.blood`)
+- `types.blood` — normalized `@derive(Eq, Show, std.Json)` domain types + `Config { base_url, service_id, cache_ttl_ms }`.
+- `parse.blood` — 100% pure upstream parsers (zero `needs`), mapping wire errors to `hemo.core.Error`.
+- `client.blood` — URL builders + effect-driven operations using `hemo.core`'s `Http`, `Auth`, `Cache`, `Retry`, `Clock`, `Logger`, and `I18n`.
+- `<name>_tests.blood` — pure parser and mock-handler tests.
 
-Use `namespace hemo.<service>` and model clean domain types with `@derive(Eq, Show, std.Json)` (plus `Copy` for pure-scalar structs/enums):
+### 2. Add synthetic anonymized fixtures in `fixtures/<name>/`
 
-- Hide legacy field names, magic integers, and null sentinels behind strict enums and `Option<T>`.
-- Include a `pub struct Config` holding `base_url`, `service_id`, and `cache_ttl_ms`.
+Place realistic, strictly anonymized JSON/HTML payloads under `fixtures/<name>/` (never commit real student data, tokens, or credentials).
 
-### 3. Write pure parsers (`src/parse.blood`)
+### 3. Add `schema/<name>.schema.json`
 
-- Parse raw upstream payloads using `std.json.Doc` / `std.json.Cursor`.
-- Keep parsers 100% pure (no `needs` clause); map wire errors to `hemo.core.Error.parse(...)`.
+Create a self-contained Draft 2020-12 JSON Schema at `schema/<name>.schema.json` describing the `hemo <name>` `stdout` envelope (`ok`, `schema_version`, `service`, `command`, `cache`, `data`) so consumers in any language can generate types directly via `quicktype` (see [`docs/usage.md`](usage.md)).
 
-### 4. Write effect-driven client functions (`src/client.blood`)
+### 4. Register the single subcommand in `packages/hemo-cli/`
 
-- Expose URL builders (`pub fn ..._url(config: Config, ...) -> str`) so both live requests and mock routes share one source of truth.
-- Delegate fetch/auth/cache/retry to `hemo.core.fetch_authenticated_cached` (or `hemo.core.send_with_retry` for custom POST/AJAX calls).
-- Emit structured logs via `hemo.core.log_info(.LogServiceFetch, ...)` and `.LogServiceParsed`.
+1. Add `Dep { name: "hemo-<name>", source: .Path { path: "../hemo-<name>" }, caps: [] }` to `packages/hemo-cli/package.blood`.
+2. Add `packages/hemo-cli/src/routes/<name>.blood` (mock fixtures, live session, action dispatch).
+3. Register the service in [`packages/hemo-cli/src/router.blood`](../packages/hemo-cli/src/router.blood) (~5 lines: `registered_services()`, `build_all_mock_http`, `build_all_mock_auth`, `dispatch_service_mock`, `dispatch_service_live`).
 
-### 5. Add anonymized test fixtures and unit tests
+No edits are needed in `main.blood`, `args.blood`, `envelope.blood`, `live.blood`, `demo.blood`, or `hemo-core`.
 
-- Place synthetic JSON payloads in `fixtures/<service>/` (never commit real student records or credentials).
-- Add `packages/hemo-<service>/src/<service>_tests.blood` covering pure parser edge cases and effect-mocked client calls.
+### 5. Add mock-handler tests and run the Blood check/test suite
 
-### 6. Wire into `hemo-cli` (both mock and `--live`)
-
-1. Add the path dependency in `packages/hemo-cli/package.blood` (`caps: []`).
-2. Add subcommands in `packages/hemo-cli/src/args.blood`, mock routes in `packages/hemo-cli/src/demo.blood`, and live dispatch in `packages/hemo-cli/src/live.blood` (no edits to `hemo-core` required).
-
-### 7. Verify everything
+Cover parser edge cases, error mapping (`hemo.core.Error`), and mocked effect flows in `packages/hemo-<name>/src/<name>_tests.blood` and `packages/hemo-cli/src/cli_tests.blood`, then run:
 
 ```sh
 blood check
@@ -58,12 +53,11 @@ blood test
 
 ---
 
-## Adding a New ENT Provider Adapter inside `hemo-ent`
+## Adding a New ENT Portal Engine inside `hemo-ent`
 
-If you are adding support for another university ENT portal engine (for example, **uPortal / Esup**, **OpenENT**, or **Kokpit**), do **not** create a separate package — add a sibling provider adapter inside `packages/hemo-ent/` so all consumer apps support the new university automatically with `ProviderKind.Auto`:
+To support another university ENT engine (e.g. uPortal, OpenENT), add an adapter inside `packages/hemo-ent/` instead of creating a new package:
 
-1. **Register the variant in `packages/hemo-ent/src/types.blood`:** add a variant to `ProviderKind` and handle its lowercase identifier in `ProviderKind.code` and `ProviderKind.from_str`.
-2. **Add HTML detection & capability flags in `packages/hemo-ent/src/detect.blood`:** recognize the engine's landing/dashboard HTML markers in `detect_provider_from_html` and return its exact `ProviderCapabilities` matrix in `capabilities_for`.
-3. **Create an isolated adapter directory `packages/hemo-ent/src/providers/<engine>/`:** declare `namespace hemo.ent.<engine>`, reuse shared HTML/URL helpers from `hemo.ent`, normalize responses into `hemo.ent.*` domain structs, honor `config.paths` overrides, and return `hemo.core.Error.unsupported(...)` for operations the engine does not offer.
-4. **Wire dispatch in `packages/hemo-ent/src/client.blood`:** handle the new `ProviderKind` arm in every facade function (Blood's exhaustive `match` verifies full coverage at compile time).
-5. **Add anonymized fixtures and tests:** put synthetic payloads in `fixtures/ent/<engine>/`, add parser + auto-detection tests in `packages/hemo-ent/src/ent_tests.blood`, and update `packages/hemo-cli/src/args.blood` help text.
+1. Add the variant to `ProviderKind` in `packages/hemo-ent/src/types.blood`.
+2. Add HTML detection and `ProviderCapabilities` in `packages/hemo-ent/src/detect.blood`.
+3. Implement `packages/hemo-ent/src/providers/<engine>/` (`namespace hemo.ent.<engine>`), returning `hemo.core.Error.unsupported(...)` for unsupported mutations.
+4. Dispatch the new variant in `packages/hemo-ent/src/client.blood` and add fixtures under `fixtures/ent/<engine>/`.

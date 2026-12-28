@@ -38,7 +38,7 @@ Keep commits small and atomic — one logical concern per commit.
 ## 4. Pull Request Discipline
 
 - **Small, focused PRs:** Target one bug fix, one endpoint/feature slice, or one service module per PR.
-- **100% Blood codebase:** All packages, live transports, mocks, tests, and internal tooling stay in Blood (no Node, Python, or shell helper scripts outside minimal GitHub Actions steps). `site/` remains pure static HTML/CSS with zero JavaScript frameworks.
+- **100% Blood codebase:** All packages, live transports, mocks, tests, and internal tooling stay in Blood (no Node, Python, or shell helper scripts outside minimal GitHub Actions steps).
 - **Synced i18n:**
   - Every new error, log message, or CLI string must use a `hemo.core.MessageKey` with translations in both `i18n_en.blood` and `i18n_fr.blood`.
   - Updates to `README.md` or `CONTRIBUTING.md` must keep `README.fr.md` and `CONTRIBUTING.fr.md` in sync.

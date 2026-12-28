@@ -1,0 +1,101 @@
+/// Unified machine-readable JSON contract for `hemo-cli` (`stdout` success
+/// envelopes, `stderr` error envelopes, and deterministic exit codes).
+namespace hemo.cli
+
+priv const SCHEMA_VERSION: str = "1.0"
+
+/// Stable process exit codes mapped from `hemo.core.ErrorKind`:
+/// - `0`: success
+/// - `1`: unexpected runtime / I/O error
+/// - `2`: invalid CLI arguments or unknown command/university
+/// - `3`: authentication, authorization, or CAS failure
+/// - `4`: HTTP transport or upstream status failure
+/// - `5`: upstream payload normalization / parse failure
+/// - `6`: unsupported provider or feature
+/// - `7`: local synthetic fixture failure
+priv fn exit_code_for_error(err: hemo.core.Error) -> u8 {
+    match err.kind {
+        .InvalidInput => 2
+        .AuthRequired | .AuthExpired | .AccessDenied | .CasRejected => 3
+        .HttpTransport | .HttpStatus => 4
+        .Parse => 5
+        .Unsupported => 6
+        .Fixture => 7
+    }
+}
+
+priv fn format_envelope<T: std.Json>(
+    service: str,
+    command: str,
+    data: T,
+    include_logs: bool,
+    compact: bool,
+) -> str needs {
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} {
+    format_envelope_with(service, command, .CliDemoComplete, data, include_logs, compact)
+}
+
+priv fn format_envelope_with<T: std.Json>(
+    service: str,
+    command: str,
+    status_key: hemo.core.MessageKey,
+    data: T,
+    include_logs: bool,
+    compact: bool,
+) -> str needs {
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} {
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_bool("ok", true)
+        w.field_str("schema_version", SCHEMA_VERSION)
+        w.field_str("locale", hemo.core.I18n.locale().code())
+        w.field_str("status", hemo.core.I18n.translate(status_key))
+        w.field_str("service", service)
+        w.field_str("command", command)
+        w.field("cache", hemo.core.CacheControl.stats())
+        w.field("data", data)
+        if include_logs {
+            w.field("logs", hemo.core.LoggerControl.entries())
+        }
+    }
+    render_json_string(w.finish(), compact)
+}
+
+priv fn render_error_json(locale: hemo.core.Locale, err: hemo.core.Error) -> str {
+    let exit_code = exit_code_for_error(err)
+    provide { hemo.core.I18n.Catalog(locale) } {
+        let localized = err.localized()
+        let w = std.json.Writer.new()
+        w.object { mut w =>
+            w.field_bool("ok", false)
+            w.field_str("schema_version", SCHEMA_VERSION)
+            w.field_u64("exit_code", exit_code.to_u64())
+            w.field_str("locale", locale.code())
+            w.field("kind", err.kind)
+            w.field("message_key", err.message_key)
+            w.field_u64("status", err.status.to_u64())
+            w.field_str("detail", err.detail)
+            w.field_str("message", localized)
+        }
+        w.finish()
+    }
+}
+
+priv fn render_json_string(raw: str, compact: bool) -> str {
+    if compact {
+        "${raw}\n"
+    } else {
+        let pretty = try {
+            std.json.format_pretty(raw)?
+        } catch {
+            std.json.Bad { .. } => raw
+        }
+        "${pretty}\n"
+    }
+}
