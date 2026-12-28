@@ -1,22 +1,25 @@
-import { Component, createSignal, onMount } from 'solid-js';
+import { Component, createSignal, onMount, onCleanup, Show } from 'solid-js';
 import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import { useI18n } from '../../i18n/I18nContext';
+import CodeBlock from '../CodeBlock';
+
+gsap.registerPlugin(ScrollTrigger);
 
 type Language = 'CLI' | 'TypeScript' | 'Rust' | 'Swift' | 'Python' | 'Java' | 'Kotlin' | 'Go';
 
 const languages: Language[] = ['CLI', 'TypeScript', 'Rust', 'Swift', 'Python', 'Java', 'Kotlin', 'Go'];
 
-const codeSamples: Record<Language, { code: string; lines: number }> = {
-  CLI: {
-    lines: 3,
-    code: `$ blood run hemo.cli.main -- moodle courses --live -u lille
+const codeSamples: Record<Language, string> = {
+  CLI: `$ blood run hemo.cli.main -- moodle courses --live -u lille
 {
-  "courses": [...],
-  "total": 42
+  "courses": [
+    { "id": 101, "name": "Distributed Systems" },
+    { "id": 102, "name": "Database Engineering" }
+  ],
+  "total": 2
 }`,
-  },
-  TypeScript: {
-    lines: 10,
-    code: `import { execSync } from 'child_process';
+  TypeScript: `import { execSync } from 'node:child_process';
 
 const result = execSync(
   'blood run hemo.cli.main -- moodle courses',
@@ -25,10 +28,7 @@ const result = execSync(
 
 const courses = JSON.parse(result);
 console.log(courses);`,
-  },
-  Rust: {
-    lines: 12,
-    code: `use std::process::Command;
+  Rust: `use std::process::Command;
 
 let output = Command::new("blood")
     .args(["run", "hemo.cli.main", "--", "moodle", "courses"])
@@ -38,10 +38,7 @@ let output = Command::new("blood")
 let courses: serde_json::Value =
     serde_json::from_slice(&output.stdout)?;
 println!("{:?}", courses);`,
-  },
-  Swift: {
-    lines: 11,
-    code: `import Foundation
+  Swift: `import Foundation
 
 let process = Process()
 process.executableURL = URL(fileURLWithPath: "/usr/local/bin/blood")
@@ -53,10 +50,7 @@ try process.run()
 
 let data = pipe.fileHandleForReading.readDataToEndOfFile()
 let courses = try JSONSerialization.jsonObject(with: data)`,
-  },
-  Python: {
-    lines: 10,
-    code: `import json
+  Python: `import json
 import subprocess
 
 result = subprocess.run(
@@ -66,10 +60,7 @@ result = subprocess.run(
 )
 courses = json.loads(result.stdout)
 print(courses)`,
-  },
-  Java: {
-    lines: 14,
-    code: `import java.io.*;
+  Java: `import java.io.*;
 import com.fasterxml.jackson.databind.*;
 
 Process p = Runtime.getRuntime().exec(
@@ -82,10 +73,7 @@ JsonNode courses = mapper.readTree(
     p.getInputStream()
 );
 System.out.println(courses);`,
-  },
-  Kotlin: {
-    lines: 10,
-    code: `import kotlinx.serialization.json.*
+  Kotlin: `import kotlinx.serialization.json.*
 
 val process = Runtime.getRuntime().exec(
     arrayOf("blood", "run", "hemo.cli.main",
@@ -96,46 +84,51 @@ val courses = Json.parseToJsonElement(
     process.inputStream.bufferedReader().readText()
 )
 println(courses)`,
-  },
-  Go: {
-    lines: 12,
-    code: `package main
+  Go: `package main
 
 import ("os/exec"; "encoding/json"; "fmt")
 
 func main() {
     out, _ := exec.Command("blood", "run",
         "hemo.cli.main", "--", "moodle", "courses").Output()
-    
+
     var courses interface{}
     json.Unmarshal(out, &courses)
     fmt.Println(courses)
 }`,
-  },
 };
 
 const Integration: Component = () => {
+  const { t } = useI18n();
   const [activeLang, setActiveLang] = createSignal<Language>('Python');
+  const [copied, setCopied] = createSignal(false);
   let sectionRef!: HTMLElement;
+  let ctx: gsap.Context | undefined;
 
   onMount(() => {
-    const ctx = gsap.context(() => {
+    ctx = gsap.context(() => {
       gsap.from(sectionRef.querySelectorAll('.integration__reveal'), {
         scrollTrigger: {
           trigger: sectionRef,
-          start: 'top 70%',
+          start: 'top 75%',
+          toggleActions: 'play none none none',
         },
-        y: 40,
+        y: 50,
         opacity: 0,
-        duration: 0.8,
+        duration: 0.9,
         stagger: 0.15,
         ease: 'power3.out',
       });
     }, sectionRef);
-    return () => ctx.revert();
   });
 
-  const sample = () => codeSamples[activeLang()];
+  onCleanup(() => ctx?.revert());
+
+  const copyCode = async () => {
+    await navigator.clipboard.writeText(codeSamples[activeLang()]);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
 
   return (
     <section id="integration" class="integration" ref={sectionRef}>
@@ -143,16 +136,16 @@ const Integration: Component = () => {
         <div class="integration__content">
           <div class="integration__reveal">
             <h2 class="section-title">
-              <p>One CLI, every</p>
-              <p>language.</p>
+              <p>{t().integration.title1}</p>
+              <p>{t().integration.title2}</p>
             </h2>
-            <p class="section-desc">
-              Call the hemo binary from any language. A single JSON contract for stdout and stderr, backed by JSON Schemas, means no extra SDKs.
-            </p>
+            <p class="section-desc">{t().integration.description}</p>
           </div>
           <a href="/docs#cli-reference" class="text-link integration__reveal">
-            <span>Explore the CLI reference</span>
-            <img src="/assets/icons/arrow-right-small.svg" alt="" width={18} height={18} />
+            <span>{t().integration.exploreCli}</span>
+            <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={2}>
+              <path d="M5 12h14M12 5l7 7-7 7" />
+            </svg>
           </a>
         </div>
 
@@ -169,18 +162,28 @@ const Integration: Component = () => {
                   </button>
                 ))}
               </div>
-              <button class="code-window__copy" aria-label="Copy code">
-                <img src="/assets/icons/copy.svg" alt="" width={18} height={18} />
+              <button
+                class="code-window__copy"
+                onClick={copyCode}
+                aria-label={t().integration.copyCode}
+                title={copied() ? t().integration.copied : t().integration.copyCode}
+              >
+                <Show
+                  when={copied()}
+                  fallback={
+                    <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={2}>
+                      <rect x={9} y={9} width={13} height={13} rx={2} />
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                    </svg>
+                  }
+                >
+                  <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={2}>
+                    <path d="M20 6L9 17l-5-5" />
+                  </svg>
+                </Show>
               </button>
             </div>
-            <div class="code-window__body">
-              <div class="code-window__lines">
-                {Array.from({ length: sample().lines }, (_, i) => (
-                  <span>{i + 1}</span>
-                ))}
-              </div>
-              <pre class="code-window__code"><code>{sample().code}</code></pre>
-            </div>
+            <CodeBlock code={codeSamples[activeLang()]} lang={activeLang()} showLines={true} />
           </div>
         </div>
       </div>

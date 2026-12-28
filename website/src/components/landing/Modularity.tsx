@@ -1,47 +1,26 @@
-import { Component, onMount } from 'solid-js';
+import { Component, onMount, onCleanup } from 'solid-js';
 import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import { useI18n } from '../../i18n/I18nContext';
 
-const steps = [
-  {
-    num: '01',
-    title: 'Create the package',
-    desc: 'Register the service and depend on hemo-core.',
-  },
-  {
-    num: '02',
-    title: 'Define the types',
-    desc: 'Model the data your app needs, not the upstream fields.',
-  },
-  {
-    num: '03',
-    title: 'Parse the response',
-    desc: 'Convert raw payloads into normalized Blood types.',
-  },
-  {
-    num: '04',
-    title: 'Connect the client',
-    desc: 'Reuse the shared HTTP, auth, cache, and retry effects.',
-  },
-  {
-    num: '05',
-    title: 'Wire up the CLI and test',
-    desc: 'Add the command and verify it with offline fixtures.',
-  },
-];
+gsap.registerPlugin(ScrollTrigger);
 
 const Modularity: Component = () => {
+  const { t } = useI18n();
   let sectionRef!: HTMLElement;
+  let ctx: gsap.Context | undefined;
 
   onMount(() => {
-    const ctx = gsap.context(() => {
+    ctx = gsap.context(() => {
       gsap.from(sectionRef.querySelectorAll('.modularity__reveal'), {
         scrollTrigger: {
           trigger: sectionRef,
-          start: 'top 70%',
+          start: 'top 75%',
+          toggleActions: 'play none none none',
         },
-        y: 40,
+        y: 50,
         opacity: 0,
-        duration: 0.8,
+        duration: 0.9,
         stagger: 0.12,
         ease: 'power3.out',
       });
@@ -49,17 +28,19 @@ const Modularity: Component = () => {
       gsap.from(sectionRef.querySelectorAll('.modularity__step'), {
         scrollTrigger: {
           trigger: sectionRef.querySelector('.modularity__steps'),
-          start: 'top 75%',
+          start: 'top 80%',
+          toggleActions: 'play none none none',
         },
-        x: 30,
+        x: 40,
         opacity: 0,
         duration: 0.6,
         stagger: 0.1,
         ease: 'power3.out',
       });
     }, sectionRef);
-    return () => ctx.revert();
   });
+
+  onCleanup(() => ctx?.revert());
 
   return (
     <section class="modularity" ref={sectionRef}>
@@ -67,41 +48,51 @@ const Modularity: Component = () => {
         <div class="modularity__content">
           <div class="modularity__reveal">
             <h2 class="section-title">
-              <p>Plug-and-play</p>
-              <p>modularity.</p>
+              <p>{t().modularity.title1}</p>
+              <p>{t().modularity.title2}</p>
             </h2>
-            <p class="section-desc">
-              Add a service in five steps. Keep hemo-core and the existing clients unchanged.
-            </p>
+            <p class="section-desc">{t().modularity.description}</p>
           </div>
 
           <div class="modularity__packages modularity__reveal">
             <div class="modularity__package-row">
-              <img src="/assets/icons/folder.svg" alt="" width={18} height={18} />
+              <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={1.5}>
+                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+              </svg>
               <span class="mono">packages/</span>
             </div>
             <div class="modularity__package-row modularity__package-row--nested">
-              <img src="/assets/icons/tree-branch.svg" alt="" width={22} height={29} />
-              <img src="/assets/icons/folder-small.svg" alt="" width={17} height={17} />
+              <svg width={22} height={29} viewBox="0 0 22 29" fill="none" stroke="currentColor" stroke-width={1.5}>
+                <path d="M6 0v22a4 4 0 0 0 4 4h8" />
+              </svg>
+              <svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={1.5}>
+                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+              </svg>
               <span class="mono">hemo-edt</span>
-              <span class="modularity__package-desc">Timetables</span>
+              <span class="modularity__package-desc">{t().modularity.packages.timetables}</span>
             </div>
             <div class="modularity__package-row modularity__package-row--nested">
-              <img src="/assets/icons/tree-branch-small.svg" alt="" width={22} height={29} />
-              <img src="/assets/icons/folder-small.svg" alt="" width={17} height={17} />
+              <svg width={22} height={29} viewBox="0 0 22 29" fill="none" stroke="currentColor" stroke-width={1.5}>
+                <path d="M6 0v22a4 4 0 0 0 4 4h8" />
+              </svg>
+              <svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={1.5}>
+                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+              </svg>
               <span class="mono">hemo-izly</span>
-              <span class="modularity__package-desc">Campus payments</span>
+              <span class="modularity__package-desc">{t().modularity.packages.payments}</span>
             </div>
           </div>
 
           <a href="/docs#add-a-service" class="text-link modularity__reveal">
-            <span>Read the service guide</span>
-            <img src="/assets/icons/arrow-right-small.svg" alt="" width={18} height={18} />
+            <span>{t().modularity.readGuide}</span>
+            <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={2}>
+              <path d="M5 12h14M12 5l7 7-7 7" />
+            </svg>
           </a>
         </div>
 
         <div class="modularity__steps">
-          {steps.map((step) => (
+          {t().modularity.steps.map((step) => (
             <div class="modularity__step">
               <span class="modularity__step-num mono">{step.num}</span>
               <div class="modularity__step-body">
