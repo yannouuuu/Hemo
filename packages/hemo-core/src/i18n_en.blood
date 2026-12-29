@@ -14,7 +14,7 @@ priv fn translate_en(key: MessageKey) -> str {
         .ErrorInvalidLocale => "Unsupported locale (expected 'en' or 'fr')"
         .ErrorInvalidArgument => "Invalid command argument"
         .ErrorUnknownCommand => "Unknown CLI command"
-        .ErrorUnsupported => "Operation is not supported by this provider"
+        .ErrorUnsupported => "This service or provider is not yet supported — open a GitHub issue to request support"
 
         .LogHttpRequest => "Sending HTTP request through effect layer"
         .LogHttpRetry => "Retrying transient HTTP failure"

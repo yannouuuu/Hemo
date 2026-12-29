@@ -12,12 +12,18 @@ test "i18n resolves EN and FR catalogs and formats errors" {
         let msg = Error.http_status(503, "/api/demo").localized()
         assert msg.contains("HTTP 503")
         assert msg.contains("Upstream service returned an error status")
+        let unsup = Error.unsupported("custom portal").localized()
+        assert unsup.contains("not yet supported")
+        assert unsup.contains("GitHub")
     }
 
     provide { I18n.Catalog(.Fr) } {
         let msg = Error.http_status(503, "/api/demo").localized()
         assert msg.contains("HTTP 503")
         assert msg.contains("Le service distant")
+        let unsup = Error.unsupported("portail inconnu").localized()
+        assert unsup.contains("pas encore pris en charge")
+        assert unsup.contains("GitHub")
     }
 
     let bad_locale = try Locale.from_str("de")
