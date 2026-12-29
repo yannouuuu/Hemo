@@ -102,7 +102,7 @@
     "University": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "aliases", "name", "country", "city", "ent", "moodle", "scodoc_units"],
+      "required": ["id", "aliases", "name", "country", "city", "ent", "moodle", "scodoc_units", "crous_region"],
       "properties": {
         "id": { "type": "string" },
         "aliases": { "type": "array", "items": { "type": "string" } },
@@ -111,7 +111,8 @@
         "city": { "type": "string" },
         "ent": { "oneOf": [{ "$ref": "#/$defs/EntPreset" }, { "type": "null" }] },
         "moodle": { "oneOf": [{ "$ref": "#/$defs/MoodlePreset" }, { "type": "null" }] },
-        "scodoc_units": { "type": "array", "items": { "$ref": "#/$defs/ScodocUnit" } }
+        "scodoc_units": { "type": "array", "items": { "$ref": "#/$defs/ScodocUnit" } },
+        "crous_region": { "type": "string" }
       }
     }
   }

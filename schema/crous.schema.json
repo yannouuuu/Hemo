@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yannouuuu/Hemo/schema/v1/crous.schema.json",
+  "title": "HemoCrousEnvelope",
+  "description": "JSON stdout contract for `hemo crous <regions|restaurants|restaurant|menus|news>`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ok",
+    "schema_version",
+    "locale",
+    "status",
+    "service",
+    "command",
+    "cache",
+    "data"
+  ],
+  "properties": {
+    "ok": { "const": true },
+    "schema_version": { "type": "string", "const": "1.0" },
+    "locale": { "$ref": "#/$defs/Locale" },
+    "status": { "type": "string" },
+    "service": { "const": "crous" },
+    "command": {
+      "type": "string",
+      "enum": ["regions", "restaurants", "restaurant", "menus", "news"]
+    },
+    "cache": { "$ref": "#/$defs/CacheStats" },
+    "logs": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/LogEntry" }
+    },
+    "data": {
+      "oneOf": [
+        { "type": "array", "items": { "$ref": "#/$defs/Region" } },
+        { "type": "array", "items": { "$ref": "#/$defs/Restaurant" } },
+        { "$ref": "#/$defs/Restaurant" },
+        { "type": "array", "items": { "$ref": "#/$defs/DailyMenu" } },
+        { "type": "array", "items": { "$ref": "#/$defs/NewsArticle" } }
+      ]
+    }
+  },
+  "$defs": {
+    "Locale": { "type": "string", "enum": ["en", "fr"] },
+    "CacheStats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hits", "misses", "puts"],
+      "properties": {
+        "hits": { "type": "integer", "minimum": 0 },
+        "misses": { "type": "integer", "minimum": 0 },
+        "puts": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "LogEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "timestamp_ms", "key", "context", "message"],
+      "properties": {
+        "level": { "type": "string", "enum": ["Debug", "Info", "Warn", "Error"] },
+        "timestamp_ms": { "type": "integer", "minimum": 0 },
+        "key": { "type": "string" },
+        "context": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    },
+    "MealMoment": {
+      "type": "string",
+      "enum": ["Morning", "Lunch", "Dinner", "Other"]
+    },
+    "Region": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "slug", "name", "raw_name", "feed_url", "is_default"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 0 },
+        "slug": { "type": "string" },
+        "name": { "type": "string" },
+        "raw_name": { "type": "string" },
+        "feed_url": { "type": "string" },
+        "is_default": { "type": "boolean" }
+      }
+    },
+    "DayOpening": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["day_index", "morning", "noon", "evening"],
+      "properties": {
+        "day_index": { "type": "integer", "minimum": 0, "maximum": 6 },
+        "morning": { "type": "boolean" },
+        "noon": { "type": "boolean" },
+        "evening": { "type": "boolean" }
+      }
+    },
+    "ContactInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["phone", "email"],
+      "properties": {
+        "phone": { "type": "string" },
+        "email": { "type": "string" }
+      }
+    },
+    "Photo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "alt"],
+      "properties": {
+        "url": { "type": "string" },
+        "alt": { "type": "string" }
+      }
+    },
+    "FoodCategory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "dishes"],
+      "properties": {
+        "name": { "type": "string" },
+        "dishes": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "Meal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["moment", "raw_moment", "categories", "information"],
+      "properties": {
+        "moment": { "$ref": "#/$defs/MealMoment" },
+        "raw_moment": { "type": "string" },
+        "categories": { "type": "array", "items": { "$ref": "#/$defs/FoodCategory" } },
+        "information": { "type": ["string", "null"] }
+      }
+    },
+    "DailyMenu": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["restaurant_id", "date_iso", "meals"],
+      "properties": {
+        "restaurant_id": { "type": "integer", "minimum": 0 },
+        "date_iso": { "type": "string" },
+        "meals": { "type": "array", "items": { "$ref": "#/$defs/Meal" } }
+      }
+    },
+    "Restaurant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "restaurant_type",
+        "area",
+        "address",
+        "latitude",
+        "longitude",
+        "opening_raw",
+        "opening_days",
+        "is_closed",
+        "accessibility",
+        "wifi",
+        "short_description",
+        "description",
+        "access",
+        "operational_hours",
+        "contact",
+        "crous_and_go_url",
+        "photo",
+        "payment_methods",
+        "menus"
+      ],
+      "properties": {
+        "id": { "type": "integer", "minimum": 0 },
+        "title": { "type": "string" },
+        "restaurant_type": { "type": "string" },
+        "area": { "type": "string" },
+        "address": { "type": "string" },
+        "latitude": { "type": ["number", "null"] },
+        "longitude": { "type": ["number", "null"] },
+        "opening_raw": { "type": "string" },
+        "opening_days": { "type": "array", "items": { "$ref": "#/$defs/DayOpening" } },
+        "is_closed": { "type": "boolean" },
+        "accessibility": { "type": "boolean" },
+        "wifi": { "type": "boolean" },
+        "short_description": { "type": "string" },
+        "description": { "type": "string" },
+        "access": { "type": "string" },
+        "operational_hours": { "type": "string" },
+        "contact": { "$ref": "#/$defs/ContactInfo" },
+        "crous_and_go_url": { "type": "string" },
+        "photo": { "$ref": "#/$defs/Photo" },
+        "payment_methods": { "type": "array", "items": { "type": "string" } },
+        "menus": { "type": "array", "items": { "$ref": "#/$defs/DailyMenu" } }
+      }
+    },
+    "NewsArticle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "date_iso", "title", "category", "image_url", "html_content", "plain_text"],
+      "properties": {
+        "id": { "type": "string" },
+        "date_iso": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "image_url": { "type": "string" },
+        "html_content": { "type": "string" },
+        "plain_text": { "type": "string" }
+      }
+    }
+  }
+}
