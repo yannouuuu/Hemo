@@ -23,6 +23,26 @@ priv fn execute_live(
     let (cookie_dir, cookie_file) = create_cookie_session_file()?
     defer cleanup_cookie_session(cookie_dir, cookie_file)
 
+    if options.route.service == "crous" {
+        // CROUS Mobile v2 serves its public unauthenticated feeds over HTTP only;
+        // keep HTTPS-only (`http.Client.Live`) for all authenticated services.
+        let crous_http = http.ClientFetchConfig.default().with_allow_http(true)
+        return provide {
+            http.DnsLookup,
+            http.ClientFetch(crous_http),
+            http.Client.Cookies(jar),
+            http.Client.Decompress(16_777_216),
+            hemo.live.Http.LiveAuto(cookie_file),
+            hemo.live.Clock.Live,
+            hemo.core.Cache.Memory(),
+            hemo.live.Retry.Live(hemo.core.RetryPolicy {}),
+            hemo.core.Logger.Memory(),
+            hemo.core.I18n.Catalog(options.locale),
+        } {
+            dispatch_service_live(options)?
+        }
+    }
+
     provide {
         http.DnsLookup,
         http.Client.Live,
