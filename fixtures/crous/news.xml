@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <article id="a1" date="2026-12-10" image="https://crous.mock.local/news/a1.jpg" category="general" title="Repas étudiant à 1 € dans tous les RU">
+    <![CDATA[<p><strong>Nouveau :</strong> tous les étudiants disposant d'un compte Izly bénéficient du tarif 1 € dans les restaurants universitaires.</p>]]>
+  </article>
+  <article id="a2" date="2026-11-20" image="https://crous.mock.local/news/a2.jpg" category="culture" title="Semaine cuisine végétarienne">
+    <![CDATA[<p>Découvrez une nouvelle recette végétarienne chaque midi toute la semaine.</p>]]>
+  </article>
+</root>

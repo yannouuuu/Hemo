@@ -1,0 +1,84 @@
+{
+  "restaurants": [
+    {
+      "id": 811,
+      "title": "Resto U Campus Nord",
+      "lat": 50.6105,
+      "lon": 3.1412,
+      "area": "Campus Nord",
+      "adresse": "1 avenue du Campus, 59000 Demo",
+      "opening": "110,110,110,110,110,000,000",
+      "closing": "0",
+      "type": "Restaurant",
+      "accessibility": true,
+      "wifi": true,
+      "shortdesc": "Restaurant universitaire principal du campus",
+      "description": "Self étudiant midi et cafétéria",
+      "access": "Métro Ligne 1 — Station Campus",
+      "operationalhours": "11h30 - 14h00",
+      "contact": {
+        "tel": "03 00 00 00 01",
+        "email": "ru.nord@crous.mock.local"
+      },
+      "crousandgo": "https://crous.mock.local/click-collect",
+      "photo": {
+        "src": "https://crous.mock.local/photos/ru-811.jpg",
+        "alt": "Resto U Campus Nord"
+      },
+      "payment": [
+        { "name": "IZLY" },
+        { "name": "Carte bancaire" }
+      ],
+      "menus": [
+        {
+          "date": "2027-01-05",
+          "meal": [
+            {
+              "name": "midi",
+              "foodcategory": [
+                {
+                  "name": "Entrées",
+                  "dishes": [
+                    { "name": "Carottes râpées au citron" },
+                    { "name": "Œuf mimosa" }
+                  ]
+                },
+                {
+                  "name": "Plats",
+                  "dishes": [
+                    { "name": "Poulet basquaise et riz complet" },
+                    { "name": "Gratin de légumes de saison" }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 812,
+      "title": "Cafétéria Sciences",
+      "lat": 50.6088,
+      "lon": 3.1391,
+      "area": "Campus Nord",
+      "adresse": "Bâtiment B, 59000 Demo",
+      "opening": "110,110,110,110,100,000,000",
+      "closing": "0",
+      "type": "Cafétéria",
+      "accessibility": true,
+      "wifi": false,
+      "shortdesc": "Sandwiches, boissons chaudes et snacks",
+      "description": "",
+      "access": "Bus L4 — Sciences",
+      "operationalhours": "08h00 - 15h30",
+      "contact": { "tel": "", "email": "" },
+      "crousandgo": "",
+      "photo": { "src": "", "alt": "Cafétéria Sciences" },
+      "payment": [
+        { "name": "IZLY" }
+      ],
+      "menus": []
+    }
+  ]
+}

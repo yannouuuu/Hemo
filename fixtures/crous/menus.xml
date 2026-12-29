@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<listemenus>
+  <menu date="2026-12-29" restaurant="r811">
+    <repas nom="midi">
+      <plats nom="Fermeture">
+<![CDATA[Structure fermée pendant les vacances universitaires]]>
+      </plats>
+    </repas>
+  </menu>
+  <menu date="2027-01-05" restaurant="r811">
+    <repas nom="midi">
+      <plats nom="Entrées">
+        <plat><nom><![CDATA[Carottes râpées au citron]]></nom></plat>
+        <plat><nom><![CDATA[Œuf mimosa]]></nom></plat>
+      </plats>
+      <plats nom="Plats">
+        <plat><nom><![CDATA[Poulet basquaise et riz complet]]></nom></plat>
+        <plat><nom><![CDATA[]]></nom></plat>
+        <plat><nom><![CDATA[Gratin de légumes de saison]]></nom></plat>
+      </plats>
+      <plats nom="Informations">
+        <plat><nom><![CDATA[Menu à 1 € — plat végétarien disponible]]></nom></plat>
+      </plats>
+    </repas>
+    <repas nom="soir">
+      <plats nom="Plats">
+        <plat><nom><![CDATA[Soupe de légumes et croûtons]]></nom></plat>
+      </plats>
+    </repas>
+  </menu>
+</listemenus>
