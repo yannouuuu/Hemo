@@ -1,0 +1,352 @@
+/// Pure JSON parsers for CROUS Mobile v2 feeds (`feeds.json` and
+/// `crous-<region>.min.json` including embedded inline menus).
+namespace hemo.crous
+
+/// Strips ASCII control bytes (`0x00..=0x1F`) that CROUS JSON feeds occasionally
+/// emit unescaped inside string values.
+pub fn strip_control_chars(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if b >= 0x20 {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? raw.clone()
+}
+
+/// Parses CROUS's 7-day 3-slot bitmask (`"110,110,110,110,110,000,000"`).
+pub fn parse_opening_schedule(raw: str) -> Vec<DayOpening> {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() { return [] }
+    let parts = trimmed.split(",")
+    let out: Vec<DayOpening> = []
+    for i in 0..parts.len() {
+        let seg = parts[i].trim()
+        if seg.len() >= 3 {
+            out.push(DayOpening {
+                day_index: i.to_u8(),
+                morning: seg.byte(0) == '1',
+                noon: seg.byte(1) == '1',
+                evening: seg.byte(2) == '1',
+            })
+        }
+    }
+    out
+}
+
+/// Parses `feeds.json` into sorted `Region` entries with extracted feed slugs.
+pub fn parse_regions(raw_json: str) -> Vec<Region> fails { hemo.core.Error } {
+    let clean = strip_control_chars(raw_json)
+    let doc = parse_json_doc(clean)?
+    let .Some(list) = doc.root().get("results") else {
+        fail hemo.core.Error.parse("missing results array in CROUS feeds.json")
+    }
+    if !list.is_array() {
+        fail hemo.core.Error.parse("expected results array in CROUS feeds.json")
+    }
+    let out: Vec<Region> = []
+    for i in 0..list.len() {
+        if list.at(i) is .Some(node) {
+            if parse_region_node(node) is .Some(entry) {
+                out.push(entry)
+            }
+        }
+    }
+    sort_regions_by_name(mut out)
+    out
+}
+
+/// Parses `crous-<region>.min.json` into complete `Restaurant` entries (all 20 fields).
+pub fn parse_restaurants(raw_json: str) -> Vec<Restaurant> fails { hemo.core.Error } {
+    let clean = strip_control_chars(raw_json)
+    let doc = parse_json_doc(clean)?
+    let .Some(list) = doc.root().get("restaurants") else {
+        fail hemo.core.Error.parse("missing restaurants array in CROUS feed")
+    }
+    if !list.is_array() {
+        fail hemo.core.Error.parse("expected restaurants array in CROUS feed")
+    }
+    let out: Vec<Restaurant> = []
+    for i in 0..list.len() {
+        if list.at(i) is .Some(node) {
+            if parse_restaurant_node(node) is .Some(resto) {
+                out.push(resto)
+            }
+        }
+    }
+    out
+}
+
+priv fn parse_region_node(node: std.json.DocNode) -> Option<Region> {
+    if !node.is_object() { return .None }
+    let .Some(url) = json_str(node, "url") else { return .None }
+    let .Some(raw_name) = json_str(node, "name") else { return .None }
+    let slug = extract_feed_slug(url)
+    if slug.is_empty() { return .None }
+    let clean_name = raw_name.replace("FLUX ", "").trim()
+    .Some(Region {
+        id: json_u64(node, "id") ?? 0,
+        slug,
+        name: if clean_name.is_empty() { raw_name.clone() } else { clean_name },
+        raw_name,
+        feed_url: url,
+        is_default: json_bool(node, "is_default") ?? false,
+    })
+}
+
+priv fn parse_restaurant_node(node: std.json.DocNode) -> Option<Restaurant> {
+    if !node.is_object() { return .None }
+    let .Some(id) = json_u64(node, "id") else { return .None }
+    let .Some(title) = json_str(node, "title") else { return .None }
+    let opening_raw = (json_str(node, "opening") ?? "").trim()
+    .Some(Restaurant {
+        id,
+        title: title.trim(),
+        restaurant_type: (json_str(node, "type") ?? "").trim(),
+        area: (json_str(node, "area") ?? "").trim(),
+        address: (json_str(node, "adresse") ?? "").trim(),
+        latitude: json_flex_f64(node, "lat"),
+        longitude: json_flex_f64(node, "lon"),
+        opening_raw: opening_raw.clone(),
+        opening_days: parse_opening_schedule(opening_raw),
+        is_closed: parse_closing_flag(node),
+        accessibility: json_bool(node, "accessibility") ?? false,
+        wifi: json_bool(node, "wifi") ?? false,
+        short_description: (json_str(node, "shortdesc") ?? "").trim(),
+        description: (json_str(node, "description") ?? "").trim(),
+        access: (json_str(node, "access") ?? "").trim(),
+        operational_hours: (json_str(node, "operationalhours") ?? "").trim(),
+        contact: parse_contact_node(node),
+        crous_and_go_url: (json_str(node, "crousandgo") ?? "").trim(),
+        photo: parse_photo_node(node),
+        payment_methods: parse_payments_node(node),
+        menus: parse_inline_menus(node, id),
+    })
+}
+
+priv fn parse_contact_node(node: std.json.DocNode) -> ContactInfo {
+    let .Some(c) = node.get("contact") else { return ContactInfo {} }
+    if !c.is_object() { return ContactInfo {} }
+    ContactInfo {
+        phone: (json_str(c, "tel") ?? "").trim(),
+        email: (json_str(c, "email") ?? "").trim(),
+    }
+}
+
+priv fn parse_photo_node(node: std.json.DocNode) -> Photo {
+    let .Some(p) = node.get("photo") else { return Photo {} }
+    if !p.is_object() { return Photo {} }
+    Photo {
+        url: (json_str(p, "src") ?? "").trim(),
+        alt: (json_str(p, "alt") ?? "").trim(),
+    }
+}
+
+priv fn parse_payments_node(node: std.json.DocNode) -> Vec<str> {
+    let .Some(arr) = node.get("payment") else { return [] }
+    if !arr.is_array() { return [] }
+    let out: Vec<str> = []
+    for i in 0..arr.len() {
+        if arr.at(i) is .Some(item) {
+            if json_str(item, "name") is .Some(name) {
+                let clean = name.trim()
+                if !clean.is_empty() { out.push(clean) }
+            }
+        }
+    }
+    out
+}
+
+priv fn parse_inline_menus(node: std.json.DocNode, restaurant_id: u64) -> Vec<DailyMenu> {
+    let .Some(arr) = node.get("menus") else { return [] }
+    if !arr.is_array() { return [] }
+    let out: Vec<DailyMenu> = []
+    for i in 0..arr.len() {
+        if arr.at(i) is .Some(m) {
+            if parse_inline_menu_node(m, restaurant_id) is .Some(daily) {
+                out.push(daily)
+            }
+        }
+    }
+    sort_menus_by_date(mut out)
+    out
+}
+
+priv fn parse_inline_menu_node(node: std.json.DocNode, restaurant_id: u64) -> Option<DailyMenu> {
+    let .Some(date_iso) = json_str(node, "date") else { return .None }
+    let meals: Vec<Meal> = []
+    if node.get("meal") is .Some(arr) && arr.is_array() {
+        for i in 0..arr.len() {
+            if arr.at(i) is .Some(m) {
+                if parse_inline_meal_node(m) is .Some(meal) {
+                    meals.push(meal)
+                }
+            }
+        }
+    }
+    sort_meals_by_moment(mut meals)
+    .Some(DailyMenu { restaurant_id, date_iso: date_iso.trim(), meals })
+}
+
+priv fn parse_inline_meal_node(node: std.json.DocNode) -> Option<Meal> {
+    let raw_moment = (json_str(node, "name") ?? "").trim()
+    if raw_moment.is_empty() { return .None }
+    let categories: Vec<FoodCategory> = []
+    let info: Option<str> = .None
+    if node.get("foodcategory") is .Some(arr) && arr.is_array() {
+        for i in 0..arr.len() {
+            if arr.at(i) is .Some(cat) {
+                record_inline_category(cat, mut categories, mut info)
+            }
+        }
+    }
+    .Some(Meal {
+        moment: MealMoment.from_str(raw_moment),
+        raw_moment,
+        categories,
+        information: info,
+    })
+}
+
+priv fn record_inline_category(
+    node: std.json.DocNode,
+    mut categories: Vec<FoodCategory>,
+    mut info: Option<str>,
+) {
+    let name = (json_str(node, "name") ?? "").trim()
+    let dishes: Vec<str> = []
+    if node.get("dishes") is .Some(arr) && arr.is_array() {
+        for i in 0..arr.len() {
+            if arr.at(i) is .Some(d) {
+                if json_str(d, "name") is .Some(raw_dish) {
+                    let clean = raw_dish.trim()
+                    if !clean.is_empty() { dishes.push(clean) }
+                }
+            }
+        }
+    }
+    if is_info_category(name) {
+        if !dishes.is_empty() {
+            info = .Some(dishes[0].clone())
+        }
+    } else if !name.is_empty() || !dishes.is_empty() {
+        categories.push(FoodCategory { name, dishes })
+    }
+}
+
+/// Extracts the region slug immediately following `/feed/` in a CROUS feed URL.
+pub fn extract_feed_slug(url: str) -> str {
+    let start = try {
+        url.find("/feed/")? + 6
+    } catch {
+        NotFound { .. } => return ""
+    }
+    if start >= url.len() { return "" }
+    let end = try {
+        url.find_from("/", start)?
+    } catch {
+        NotFound { .. } => url.len()
+    }
+    if end <= start { return "" }
+    let slice: view str = url[start..end]
+    slice.to_owned().trim()
+}
+
+priv fn parse_closing_flag(node: std.json.DocNode) -> bool {
+    let .Some(c) = node.get("closing") else { return false }
+    if c.as_bool() is .Some(b) { return b }
+    if c.as_i64() is .Some(n) { return n != 0 }
+    if c.as_str() is .Some(s) {
+        let t = s.trim()
+        return t == "1" || t == "true"
+    }
+    false
+}
+
+priv fn parse_json_doc(clean: str) -> std.json.Doc fails { hemo.core.Error } {
+    try {
+        std.json.Doc.parse(clean)?
+    } catch {
+        std.json.Bad { .. } => fail hemo.core.Error.parse("invalid CROUS JSON feed")
+    }
+}
+
+priv fn json_str(node: std.json.DocNode, key: str) -> Option<str> {
+    if node.get(key) is .Some(c) { c.as_str() } else { .None }
+}
+
+priv fn json_bool(node: std.json.DocNode, key: str) -> Option<bool> {
+    if node.get(key) is .Some(c) { c.as_bool() } else { .None }
+}
+
+priv fn json_u64(node: std.json.DocNode, key: str) -> Option<u64> {
+    let .Some(c) = node.get(key) else { return .None }
+    if c.as_u64() is .Some(u) { return .Some(u) }
+    if c.as_str() is .Some(s) {
+        return try { .Some(std.num.parse_u64(s.trim())?) } catch {
+            std.Malformed { .. } => .None
+            std.Overflow { .. } => .None
+        }
+    }
+    .None
+}
+
+priv fn json_flex_f64(node: std.json.DocNode, key: str) -> Option<f64> {
+    let .Some(c) = node.get(key) else { return .None }
+    if c.as_f64() is .Some(f) { return .Some(f) }
+    if c.as_i64() is .Some(i) { return .Some(i.to_f64()) }
+    if c.as_str() is .Some(s) {
+        let t = s.trim().replace(",", ".")
+        if t.is_empty() { return .None }
+        return try { .Some(std.num.parse_f64(t)?) } catch { std.Malformed { .. } => .None }
+    }
+    .None
+}
+
+priv fn is_info_category(name: str) -> bool {
+    name == "Informations"
+        || name == "informations"
+        || name == "Information"
+        || name == "Fermeture"
+        || name == "fermeture"
+        || name == "FERMETURE"
+}
+
+priv fn sort_regions_by_name(mut regions: Vec<Region>) {
+    regions.sort_by { a, b => compare_str(a.name, b.name) }
+}
+
+priv fn sort_menus_by_date(mut menus: Vec<DailyMenu>) {
+    menus.sort_by { a, b =>
+        let by_date = compare_str(a.date_iso, b.date_iso)
+        if by_date != Ordering.Equal {
+            by_date
+        } else if a.restaurant_id < b.restaurant_id {
+            Ordering.Less
+        } else if a.restaurant_id > b.restaurant_id {
+            Ordering.Greater
+        } else {
+            Ordering.Equal
+        }
+    }
+}
+
+priv fn sort_meals_by_moment(mut meals: Vec<Meal>) {
+    meals.sort_by { a, b =>
+        let ao = a.moment.order()
+        let bo = b.moment.order()
+        if ao < bo { Ordering.Less } else if ao > bo { Ordering.Greater } else { Ordering.Equal }
+    }
+}
+
+priv fn compare_str(a: str, b: str) -> Ordering {
+    let min_len = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..min_len {
+        let ab = a.byte(i)
+        let bb = b.byte(i)
+        if ab < bb { return Ordering.Less }
+        if ab > bb { return Ordering.Greater }
+    }
+    if a.len() < b.len() { Ordering.Less } else if a.len() > b.len() { Ordering.Greater } else { Ordering.Equal }
+}

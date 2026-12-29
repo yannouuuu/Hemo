@@ -1,0 +1,253 @@
+/// Pure XML parsers for CROUS Mobile v2 `menu2014.xml` (structured daily menus
+/// including direct CDATA closure notices) and `actu.xml` (regional CROUS news).
+namespace hemo.crous
+
+/// Parses `menu2014.xml`, optionally filtering to a single `restaurant_id`.
+/// Handles both `<plat><nom><![CDATA[...]]></nom></plat>` dish lists and
+/// direct `<plats nom="Fermeture"><![CDATA[...]]></plats>` closure notices.
+pub fn parse_menus_xml(
+    raw_xml: str,
+    restaurant_filter: Option<u64>,
+) -> Vec<DailyMenu> fails { hemo.core.Error } {
+    if !raw_xml.contains("<listemenus") && !raw_xml.contains("<menu") {
+        fail hemo.core.Error.parse("invalid CROUS menu2014.xml payload")
+    }
+    let out: Vec<DailyMenu> = []
+    let cursor: u64 = 0
+    while cursor < raw_xml.len() {
+        let .Some(open) = find_from(raw_xml, "<menu ", cursor) else { break }
+        let .Some(gt) = find_byte_from(raw_xml, open, '>') else { break }
+        let .Some(close) = find_from(raw_xml, "</menu>", gt + 1) else { break }
+        let header: view str = raw_xml[open..(gt + 1)]
+        let body: view str = raw_xml[(gt + 1)..close]
+        if parse_menu_block(header.to_owned(), body.to_owned(), restaurant_filter) is .Some(menu) {
+            out.push(menu)
+        }
+        cursor = close + 7
+    }
+    sort_menus_by_date(mut out)
+    out
+}
+
+/// Parses regional CROUS news articles from `actu.xml`.
+pub fn parse_news_xml(raw_xml: str) -> Vec<NewsArticle> fails { hemo.core.Error } {
+    if !raw_xml.contains("<root") && !raw_xml.contains("<article") {
+        fail hemo.core.Error.parse("invalid CROUS actu.xml payload")
+    }
+    let out: Vec<NewsArticle> = []
+    let cursor: u64 = 0
+    while cursor < raw_xml.len() {
+        let .Some(open) = find_from(raw_xml, "<article ", cursor) else { break }
+        let .Some(gt) = find_byte_from(raw_xml, open, '>') else { break }
+        let .Some(close) = find_from(raw_xml, "</article>", gt + 1) else { break }
+        let header: view str = raw_xml[open..(gt + 1)]
+        let body: view str = raw_xml[(gt + 1)..close]
+        if parse_article_block(header.to_owned(), body.to_owned()) is .Some(article) {
+            out.push(article)
+        }
+        cursor = close + 10
+    }
+    out
+}
+
+priv fn parse_menu_block(
+    header: str,
+    body: str,
+    restaurant_filter: Option<u64>,
+) -> Option<DailyMenu> {
+    let raw_resto = extract_xml_attr(header, "restaurant") ?? ""
+    let .Some(restaurant_id) = parse_restaurant_tag_id(raw_resto) else { return .None }
+    if restaurant_filter is .Some(target) && restaurant_id != target {
+        return .None
+    }
+    let date_iso = (extract_xml_attr(header, "date") ?? "").trim()
+    if date_iso.is_empty() { return .None }
+    let meals = parse_meals_in_menu(body)
+    sort_meals_by_moment(mut meals)
+    .Some(DailyMenu { restaurant_id, date_iso, meals })
+}
+
+priv fn parse_meals_in_menu(menu_body: str) -> Vec<Meal> {
+    let out: Vec<Meal> = []
+    let cursor: u64 = 0
+    while cursor < menu_body.len() {
+        let .Some(open) = find_from(menu_body, "<repas ", cursor) else { break }
+        let .Some(gt) = find_byte_from(menu_body, open, '>') else { break }
+        let .Some(close) = find_from(menu_body, "</repas>", gt + 1) else { break }
+        let header: view str = menu_body[open..(gt + 1)]
+        let body: view str = menu_body[(gt + 1)..close]
+        let raw_moment = (extract_xml_attr(header.to_owned(), "nom") ?? "").trim()
+        if !raw_moment.is_empty() {
+            let (categories, info) = parse_plats_in_meal(body.to_owned())
+            out.push(Meal {
+                moment: MealMoment.from_str(raw_moment),
+                raw_moment,
+                categories,
+                information: info,
+            })
+        }
+        cursor = close + 8
+    }
+    out
+}
+
+priv fn parse_plats_in_meal(meal_body: str) -> (Vec<FoodCategory>, Option<str>) {
+    let categories: Vec<FoodCategory> = []
+    let info: Option<str> = .None
+    let cursor: u64 = 0
+    while cursor < meal_body.len() {
+        let .Some(open) = find_from(meal_body, "<plats ", cursor) else { break }
+        let .Some(gt) = find_byte_from(meal_body, open, '>') else { break }
+        let .Some(close) = find_from(meal_body, "</plats>", gt + 1) else { break }
+        let header: view str = meal_body[open..(gt + 1)]
+        let body: view str = meal_body[(gt + 1)..close]
+        let name = (extract_xml_attr(header.to_owned(), "nom") ?? "").trim()
+        let dishes = parse_dishes_in_plats(body.to_owned())
+        if is_info_category(name) {
+            if !dishes.is_empty() {
+                info = .Some(dishes[0].clone())
+            }
+        } else if !name.is_empty() || !dishes.is_empty() {
+            categories.push(FoodCategory { name, dishes })
+        }
+        cursor = close + 8
+    }
+    (categories, info)
+}
+
+priv fn parse_dishes_in_plats(plats_body: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cursor: u64 = 0
+    while cursor < plats_body.len() {
+        let .Some(open) = find_from(plats_body, "<nom>", cursor) else { break }
+        let .Some(close) = find_from(plats_body, "</nom>", open + 5) else { break }
+        let raw: view str = plats_body[(open + 5)..close]
+        let clean = unwrap_cdata(raw.to_owned()).trim()
+        if !clean.is_empty() {
+            out.push(decode_xml_entities(clean))
+        }
+        cursor = close + 6
+    }
+    // Live CROUS feeds place closure notices directly in CDATA inside `<plats>`
+    // without wrapping `<plat><nom>`.
+    if out.is_empty() {
+        let direct = unwrap_cdata(plats_body).trim()
+        if !direct.is_empty() && !direct.starts_with("<") {
+            out.push(decode_xml_entities(direct))
+        }
+    }
+    out
+}
+
+priv fn parse_article_block(header: str, body: str) -> Option<NewsArticle> {
+    let id = (extract_xml_attr(header, "id") ?? "").trim()
+    let title = decode_xml_entities((extract_xml_attr(header, "title") ?? "").trim())
+    if id.is_empty() && title.is_empty() { return .None }
+    let html_content = unwrap_cdata(body).trim()
+    let plain_text = strip_html_tags(html_content)
+    .Some(NewsArticle {
+        id,
+        date_iso: (extract_xml_attr(header, "date") ?? "").trim(),
+        title,
+        category: (extract_xml_attr(header, "category") ?? "").trim(),
+        image_url: (extract_xml_attr(header, "image") ?? "").trim(),
+        html_content,
+        plain_text,
+    })
+}
+
+priv fn parse_restaurant_tag_id(raw: str) -> Option<u64> {
+    let trimmed = raw.trim()
+    let digits = if trimmed.starts_with("r") || trimmed.starts_with("R") {
+        let s: view str = trimmed[1..trimmed.len()]
+        s.to_owned()
+    } else {
+        trimmed
+    }
+    if digits.is_empty() { return .None }
+    try { .Some(std.num.parse_u64(digits)?) } catch {
+        std.Malformed { .. } => .None
+        std.Overflow { .. } => .None
+    }
+}
+
+priv fn unwrap_cdata(raw: str) -> str {
+    let trimmed = raw.trim()
+    let .Some(start) = find_from(trimmed, "<![CDATA[", 0) else { return trimmed }
+    let content_start = start + 9
+    let .Some(end) = find_from(trimmed, "]]>", content_start) else { return trimmed }
+    let inner: view str = trimmed[content_start..end]
+    inner.to_owned()
+}
+
+priv fn extract_xml_attr(tag: str, attr: str) -> Option<str> {
+    let double_pat = "${attr}=\""
+    if find_from(tag, double_pat, 0) is .Some(pos) {
+        let start = pos + double_pat.len()
+        if find_byte_from(tag, start, '"') is .Some(end) {
+            let v: view str = tag[start..end]
+            return .Some(v.to_owned())
+        }
+    }
+    let single_pat = "${attr}='"
+    if find_from(tag, single_pat, 0) is .Some(pos) {
+        let start = pos + single_pat.len()
+        if find_byte_from(tag, start, '\'') is .Some(end) {
+            let v: view str = tag[start..end]
+            return .Some(v.to_owned())
+        }
+    }
+    .None
+}
+
+priv fn strip_html_tags(fragment: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(fragment.len())
+    let in_tag = false
+    let prev_space = true
+    for i in 0..fragment.len() {
+        let b = fragment.byte(i)
+        if b == '<' {
+            in_tag = true
+        } else if b == '>' {
+            in_tag = false
+        } else if !in_tag {
+            let is_ws = b == ' ' || b == '\n' || b == '\r' || b == '\t'
+            if is_ws {
+                if !prev_space {
+                    out.push_byte(' ')
+                    prev_space = true
+                }
+            } else {
+                out.push_byte(b)
+                prev_space = false
+            }
+        }
+    }
+    decode_xml_entities(out.to_str() ?? "").trim()
+}
+
+priv fn decode_xml_entities(raw: str) -> str {
+    raw
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&#039;", "'")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+}
+
+priv fn find_from(haystack: str, needle: str, from_pos: u64) -> Option<u64> {
+    if from_pos >= haystack.len() { return .None }
+    try { .Some(haystack.find_from(needle, from_pos)?) } catch { NotFound { .. } => .None }
+}
+
+priv fn find_byte_from(text: str, from_pos: u64, target: u8) -> Option<u64> {
+    let i = from_pos
+    while i < text.len() {
+        if text.byte(i) == target { return .Some(i) }
+        i += 1
+    }
+    .None
+}

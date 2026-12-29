@@ -1,0 +1,144 @@
+/// Normalized domain types covering the full CROUS Mobile v2 API surface:
+/// regional feeds (`feeds.json`), restaurants with all 20 metadata fields &
+/// inline menus (`crous-<region>.min.json`), structured XML menus
+/// (`menu2014.xml`), and regional CROUS news (`actu.xml`).
+namespace hemo.crous
+
+/// Service period within a day (`matin`, `midi`, `soir`).
+@derive(Copy, Eq, Show, std.Json)
+pub enum MealMoment {
+    Morning
+    Lunch
+    Dinner
+    Other
+}
+
+/// Parses a CROUS meal moment string (`matin`, `midi`, `soir`).
+pub fn MealMoment.from_str(raw: str) -> MealMoment {
+    let t = raw.trim()
+    if t == "matin" || t == "Matin" || t == "MATIN" {
+        .Morning
+    } else if t == "midi" || t == "Midi" || t == "MIDI" {
+        .Lunch
+    } else if t == "soir" || t == "Soir" || t == "SOIR" {
+        .Dinner
+    } else {
+        .Other
+    }
+}
+
+/// Chronological display order within a day (`0` morning .. `3` other).
+pub fn MealMoment.order(moment: MealMoment) -> u8 {
+    match moment {
+        .Morning => 0
+        .Lunch => 1
+        .Dinner => 2
+        .Other => 3
+    }
+}
+
+/// Regional CROUS feed entry from `feeds.json`.
+@derive(Eq, Show, std.Json)
+pub struct Region {
+    pub id: u64
+    pub slug: str
+    pub name: str
+    pub raw_name: str
+    pub feed_url: str
+    pub is_default: bool
+}
+
+/// Opening slots for a single weekday parsed from CROUS's 7-day bitmask
+/// (`"110,110,110,110,110,000,000"` = Monday..Sunday x [morning, noon, evening]).
+@derive(Copy, Eq, Show, std.Json)
+pub struct DayOpening {
+    pub day_index: u8
+    pub morning: bool
+    pub noon: bool
+    pub evening: bool
+}
+
+/// Contact details attached to a CROUS restaurant.
+@derive(Eq, Show, std.Json)
+pub struct ContactInfo {
+    pub phone: str = ""
+    pub email: str = ""
+}
+
+/// Photo metadata attached to a CROUS restaurant.
+@derive(Eq, Show, std.Json)
+pub struct Photo {
+    pub url: str = ""
+    pub alt: str = ""
+}
+
+/// Food category inside a meal (e.g., `Entrées`, `Plats`, `Desserts`).
+@derive(Eq, Show, std.Json)
+pub struct FoodCategory {
+    pub name: str
+    pub dishes: Vec<str>
+}
+
+/// Single meal period (`matin` / `midi` / `soir`) with dishes and optional notice.
+@derive(Eq, Show, std.Json)
+pub struct Meal {
+    pub moment: MealMoment
+    pub raw_moment: str
+    pub categories: Vec<FoodCategory>
+    pub information: Option<str> = .None
+}
+
+/// Daily menu bundle for one restaurant on `date_iso` (`YYYY-MM-DD`).
+@derive(Eq, Show, std.Json)
+pub struct DailyMenu {
+    pub restaurant_id: u64
+    pub date_iso: str
+    pub meals: Vec<Meal>
+}
+
+/// Complete normalized CROUS restaurant / cafeteria / brasserie entry exposing
+/// every field returned by `crous-<region>.min.json`.
+@derive(Eq, Show, std.Json)
+pub struct Restaurant {
+    pub id: u64
+    pub title: str
+    pub restaurant_type: str = ""
+    pub area: str = ""
+    pub address: str = ""
+    pub latitude: Option<f64> = .None
+    pub longitude: Option<f64> = .None
+    pub opening_raw: str = ""
+    pub opening_days: Vec<DayOpening> = []
+    pub is_closed: bool = false
+    pub accessibility: bool = false
+    pub wifi: bool = false
+    pub short_description: str = ""
+    pub description: str = ""
+    pub access: str = ""
+    pub operational_hours: str = ""
+    pub contact: ContactInfo = ContactInfo {}
+    pub crous_and_go_url: str = ""
+    pub photo: Photo = Photo {}
+    pub payment_methods: Vec<str> = []
+    pub menus: Vec<DailyMenu> = []
+}
+
+/// Regional CROUS news article returned by `actu.xml`.
+@derive(Eq, Show, std.Json)
+pub struct NewsArticle {
+    pub id: str
+    pub date_iso: str
+    pub title: str
+    pub category: str
+    pub image_url: str
+    pub html_content: str
+    pub plain_text: str
+}
+
+/// Configurable CROUS Mobile v2 feed endpoint and cache TTL.
+@derive(Eq, Show)
+pub struct Config {
+    pub base_url: str = "http://webservices-v2.crous-mobile.fr/feed"
+    pub service_id: str = "crous"
+    pub cache_ttl_ms: u64 = 300_000
+}
