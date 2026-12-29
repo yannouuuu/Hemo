@@ -32,6 +32,32 @@ pub layer Http.LiveAuto(cookie_file: str): hemo.core.Http needs { http.Client, s
     }
 }
 
+/// Fast-fail `hemo.core.Http` layer tailored for multi-host auto-discovery probes.
+/// Applies tight per-phase timeouts (4 s connect, 6 s headers, 8 s total) so
+/// unreachable subdomains fail promptly, and falls back per-request to OS TLS
+/// on Alert 70 without sticking subsequent hosts on the fallback path.
+pub layer Http.LiveProbe(cookie_file: str): hemo.core.Http needs { http.Client, std.sys.Process } {
+    fn send(request: hemo.core.HttpRequest) -> hemo.core.HttpResponse fails { hemo.core.Error } {
+        let timeout = http.ClientTimeout {
+            connect_ms: 4_000,
+            headers_ms: 6_000,
+            total_ms: 8_000,
+            idle_ms: 5_000,
+        }
+        try {
+            execute_native_with_redirects_timeout(request, .Some(timeout))?
+        } catch {
+            err => {
+                if is_tls_version_alert(err.detail) {
+                    send_system_tls_with_timeout(cookie_file, request, 4, 8)?
+                } else {
+                    fail err
+                }
+            }
+        }
+    }
+}
+
 /// Returns true when a Blood TLS handshake error indicates a TLS 1.2-only server
 /// rejecting TLS 1.3 with RFC 8446 Alert 70 (`protocol_version`).
 pub fn is_tls_version_alert(description: str) -> bool {
@@ -67,7 +93,16 @@ priv fn send_system_tls(
     cookie_file: str,
     request: hemo.core.HttpRequest,
 ) -> hemo.core.HttpResponse needs { std.sys.Process } fails { hemo.core.Error } {
-    let cmd = build_curl_command(cookie_file, request)
+    send_system_tls_with_timeout(cookie_file, request, 0, 0)?
+}
+
+priv fn send_system_tls_with_timeout(
+    cookie_file: str,
+    request: hemo.core.HttpRequest,
+    connect_secs: u32,
+    max_secs: u32,
+) -> hemo.core.HttpResponse needs { std.sys.Process } fails { hemo.core.Error } {
+    let cmd = build_curl_command(cookie_file, request, connect_secs, max_secs)
     let child = try {
         std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
     } catch {
@@ -95,11 +130,24 @@ priv fn send_system_tls(
     parse_curl_response(output.stdout)?
 }
 
-priv fn build_curl_command(cookie_file: str, request: hemo.core.HttpRequest) -> std.sys.Command {
+priv fn build_curl_command(
+    cookie_file: str,
+    request: hemo.core.HttpRequest,
+    connect_secs: u32,
+    max_secs: u32,
+) -> std.sys.Command {
     let cmd = std.sys.command("curl")
     cmd.args.push("-sS")
     cmd.args.push("-L")
     cmd.args.push("--compressed")
+    if connect_secs > 0 {
+        cmd.args.push("--connect-timeout")
+        cmd.args.push("${connect_secs}")
+    }
+    if max_secs > 0 {
+        cmd.args.push("--max-time")
+        cmd.args.push("${max_secs}")
+    }
     cmd.args.push("-b")
     cmd.args.push(cookie_file.clone())
     cmd.args.push("-c")

@@ -83,10 +83,19 @@ pub fn resolve_redirect_location(current_url: str, location: str) -> str {
 priv fn execute_native_with_redirects(
     request: hemo.core.HttpRequest,
 ) -> hemo.core.HttpResponse needs { http.Client } fails { hemo.core.Error } {
+    execute_native_with_redirects_timeout(request, .None)?
+}
+
+/// Variant of `execute_native_with_redirects` accepting an optional per-phase
+/// `http.ClientTimeout` (used by fast multi-host discovery probes).
+priv fn execute_native_with_redirects_timeout(
+    request: hemo.core.HttpRequest,
+    timeout: Option<http.ClientTimeout>,
+) -> hemo.core.HttpResponse needs { http.Client } fails { hemo.core.Error } {
     let current = request.clone()
     let hops: u32 = 0
     while hops <= MAX_REDIRECT_HOPS {
-        let client_req = to_client_request(current)?
+        let client_req = to_client_request(current, timeout)?
         let response = try {
             http.Client.execute(client_req)?
         } catch {
@@ -241,12 +250,13 @@ priv fn find_query_or_hash(url: str) -> u64 {
 
 priv fn to_client_request(
     request: hemo.core.HttpRequest,
+    timeout: Option<http.ClientTimeout>,
 ) -> http.ClientRequest fails { hemo.core.Error } {
     let base = match request.method {
         .Get => http.ClientRequest.get(request.url)
         .Post => http.ClientRequest.post(request.url).with_text_body(request.body)
     }
-    let out = base
+    let out = if timeout is .Some(t) { base.with_timeout(t) } else { base }
     for h in request.headers {
         // Skip empty auth headers when running unauthenticated or cookie-jar queries.
         if h.value.is_empty() {
