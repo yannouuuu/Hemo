@@ -77,9 +77,7 @@ pub fn main() -> u8 needs {
         .Err(code) => return code
     }
     let locale = options.locale
-    let is_live = options.live
-        && options.route.service != "help"
-        && options.route.service != "universities"
+    let is_live = options.live && options.route.service != "help"
 
     let outcome = if is_live {
         provide { std.tasks.PoolTasks } {

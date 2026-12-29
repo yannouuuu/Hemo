@@ -22,9 +22,6 @@ priv fn execute(options: CliOptions) -> str needs { std.sys.Fs } fails { hemo.co
     if options.route.service == "help" {
         return provide { hemo.core.I18n.Catalog(options.locale) } { render_help() }
     }
-    if options.route.service == "universities" {
-        return render_universities_json(options)
-    }
     let table = build_all_mock_http(options)?
     let auth = build_all_mock_auth()
 
@@ -83,16 +80,4 @@ priv fn run_demo_bundle(
         crous_restaurants: hemo.crous.list_restaurants(crous_mock_config(), "demo")?,
     }
     format_envelope("all", "demo", bundle, options.include_logs, options.compact)
-}
-
-priv fn render_universities_json(options: CliOptions) -> str {
-    let list = hemo.directory.search(options.university)
-    provide {
-        hemo.core.Clock.Fixed(0),
-        hemo.core.Cache.Memory(),
-        hemo.core.Logger.Memory(),
-        hemo.core.I18n.Catalog(options.locale),
-    } {
-        format_envelope("directory", "universities", list, options.include_logs, options.compact)
-    }
 }

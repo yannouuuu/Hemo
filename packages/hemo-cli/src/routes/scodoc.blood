@@ -102,6 +102,7 @@ priv fn run_live_scodoc(
     options: CliOptions,
 ) -> str needs {
     std.sys.Env,
+    std.sys.Fs,
     hemo.core.Http,
     hemo.core.Cache,
     hemo.core.Retry,
@@ -164,23 +165,21 @@ priv fn run_scodoc_with_static(
 
 priv fn resolve_live_scodoc_config(
     options: CliOptions,
-) -> hemo.scodoc.Config needs { std.sys.Env } fails { hemo.core.Error } {
+) -> hemo.scodoc.Config needs { std.sys.Env, std.sys.Fs } fails { hemo.core.Error } {
     if !options.base_url.is_empty() {
         return hemo.scodoc.Config { base_url: options.base_url.clone() }
     }
-    if resolve_university_opt(options)? is .Some(univ) {
-        let unit = if !options.unit.is_empty() {
-            options.unit.clone()
-        } else {
-            std.sys.Env.var("HEMO_SCODOC_UNIT") ?? ""
-        }
-        return univ.scodoc_config(unit)?
+    if load_explicit_profile_opt(options)? is .Some(profile) {
+        return profile.scodoc_config()?
     }
     if std.sys.Env.var("HEMO_SCODOC_URL") is .Some(env_url) && !env_url.is_empty() {
         return hemo.scodoc.Config { base_url: env_url }
     }
+    if load_env_profile_opt()? is .Some(profile) {
+        return profile.scodoc_config()?
+    }
     fail hemo.core.Error.invalid_input(
         .ErrorInvalidArgument,
-        "--university <id>, --url, or HEMO_SCODOC_URL is required with --live",
+        "--profile <campus.json>, --url, HEMO_SCODOC_URL, or HEMO_PROFILE is required with --live",
     )
 }

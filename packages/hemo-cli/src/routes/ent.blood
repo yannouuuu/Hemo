@@ -81,6 +81,7 @@ priv fn run_live_ent(
     options: CliOptions,
 ) -> str needs {
     std.sys.Env,
+    std.sys.Fs,
     hemo.core.Http,
     hemo.core.Cache,
     hemo.core.Retry,
@@ -121,29 +122,38 @@ priv fn run_live_ent(
 
 priv fn resolve_live_ent_config(
     options: CliOptions,
-) -> hemo.ent.Config needs { std.sys.Env } fails { hemo.core.Error } {
+) -> hemo.ent.Config needs { std.sys.Env, std.sys.Fs } fails { hemo.core.Error } {
     let override_provider = resolve_ent_provider(options)?
     if !options.base_url.is_empty() {
         return hemo.ent.Config { base_url: options.base_url.clone(), provider: override_provider }
     }
-    if resolve_university_opt(options)? is .Some(univ) {
-        let cfg = univ.ent_config()?
-        let provider = if !(override_provider is .Auto) { override_provider } else { cfg.provider }
-        return hemo.ent.Config {
-            base_url: cfg.base_url,
-            provider,
-            paths: cfg.paths,
-            service_id: cfg.service_id,
-            cache_ttl_ms: cfg.cache_ttl_ms,
-        }
+    if load_explicit_profile_opt(options)? is .Some(profile) {
+        return apply_ent_provider_override(profile.ent_config()?, override_provider)
     }
     if std.sys.Env.var("HEMO_ENT_URL") is .Some(env_url) && !env_url.is_empty() {
         return hemo.ent.Config { base_url: env_url, provider: override_provider }
     }
+    if load_env_profile_opt()? is .Some(profile) {
+        return apply_ent_provider_override(profile.ent_config()?, override_provider)
+    }
     fail hemo.core.Error.invalid_input(
         .ErrorInvalidArgument,
-        "--university <id>, --url, or HEMO_ENT_URL is required with --live",
+        "--profile <campus.json>, --url, HEMO_ENT_URL, or HEMO_PROFILE is required with --live",
     )
+}
+
+priv fn apply_ent_provider_override(
+    cfg: hemo.ent.Config,
+    override_provider: hemo.ent.ProviderKind,
+) -> hemo.ent.Config {
+    let provider = if !(override_provider is .Auto) { override_provider } else { cfg.provider }
+    hemo.ent.Config {
+        base_url: cfg.base_url.clone(),
+        provider,
+        paths: cfg.paths.clone(),
+        service_id: cfg.service_id.clone(),
+        cache_ttl_ms: cfg.cache_ttl_ms,
+    }
 }
 
 priv fn resolve_ent_provider(

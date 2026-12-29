@@ -82,6 +82,7 @@ priv fn run_live_crous(
     options: CliOptions,
 ) -> str needs {
     std.sys.Env,
+    std.sys.Fs,
     hemo.core.Http,
     hemo.core.Cache,
     hemo.core.Retry,
@@ -130,22 +131,22 @@ priv fn normalize_crous_action(raw: str) -> str {
 
 priv fn resolve_live_crous_region(
     options: CliOptions,
-) -> str needs { std.sys.Env } fails { hemo.core.Error } {
+) -> str needs { std.sys.Env, std.sys.Fs } fails { hemo.core.Error } {
     if !options.crous_region.is_empty() {
         return options.crous_region.clone()
+    }
+    if load_explicit_profile_opt(options)? is .Some(profile) {
+        return profile.crous_region()?
     }
     if std.sys.Env.var("HEMO_CROUS_REGION") is .Some(raw) && !raw.trim().is_empty() {
         return raw.trim()
     }
-    if resolve_university_opt(options)? is .Some(univ) {
-        if !univ.crous_region.is_empty() {
-            return univ.crous_region
-        }
-        fail hemo.core.Error.unsupported("university '${univ.id}' has no configured CROUS region")
+    if load_env_profile_opt()? is .Some(profile) {
+        return profile.crous_region()?
     }
     fail hemo.core.Error.invalid_input(
         .ErrorInvalidArgument,
-        "--region <slug>, -u/--university <id>, or HEMO_CROUS_REGION is required with --live",
+        "--region <slug>, --profile <campus.json>, HEMO_CROUS_REGION, or HEMO_PROFILE is required with --live",
     )
 }
 
