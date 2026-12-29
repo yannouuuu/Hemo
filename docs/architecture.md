@@ -61,13 +61,13 @@ Unlike Moodle and ScoDoc_Notes, French universities run heterogeneous ENT portal
 3. **Isolated per-engine adapters (`src/providers/<engine>/`):** Each engine lives in its own sub-namespace (e.g., `namespace hemo.ent.typo3`), with synthetic fixtures organized under `fixtures/ent/<engine>/`.
 4. **Graceful unsupported operations (`hemo.core.ErrorKind.Unsupported`):** When an engine does not support a mutation or a portal is unrecognized, adapters return `hemo.core.Error.unsupported(...)` (localized via `MessageKey.ErrorUnsupported`) while `capabilities_for(provider)` lets apps inspect capabilities up front.
 
-### Optional University Directory (`hemo-directory`)
+### Universal Auto-Discovery & Portable Profiles (`hemo-discover`)
 
-To let apps resolve short university names (`"lille"`, `"univ-lille"`, etc.) without polluting `hemo-core` or any service client with institutional URLs, `packages/hemo-directory/` provides a pure (`caps: []`) extensible `Registry`:
+Hemo never hardcodes university presets or campus URLs inside the repository. Instead, `packages/hemo-discover/` (`caps: []`) discovers public endpoints dynamically from any university domain or student email:
 
-- Each university lives in its own small file under `packages/hemo-directory/src/entries/<slug>.blood` containing strictly public portal URLs (ENT preset + provider, Moodle URL, and optional multiple ScoDoc campus units).
-- `hemo.directory.resolve("lille")?` returns a `University` exposing `.ent_config()?`, `.moodle_config()?`, and `.scodoc_config(unit_id)?`.
-- Apps can extend or override entries dynamically with `Registry.builtin().register(...)`.
+- `hemo.discover.discover_campus("student@etu.example.edu", Options {})` probes public Moodle (`tool_mobile_get_public_config`), ENT landing signatures, ScoDoc Passerelle (`dataPremièreConnexion`), and the 26 live CROUS regional feeds (`feeds.json`), plus national Izly endpoints.
+- The returned `CampusProfile` serializes cleanly to JSON (`hemo discover <domain> --live --json > campus.json`) and can be passed directly back into every CLI command via `--profile campus.json` / `HEMO_PROFILE=campus.json` (`parse_profile_json` auto-unwraps CLI envelopes as well as bare `CampusProfile` objects).
+- Whenever a service is not found or an ENT portal uses an unsupported engine, `discover_campus` emits a localized EN/FR `SupportRequest` in `unsupported[]` carrying a pre-filled GitHub issue URL (`template=new_service.yml`), and `hemo-cli` populates `help_url` on `ErrorKind.Unsupported` (`exit_code: 6`) error envelopes.
 
 ## 3. Separation of Pure Normalization and Effects
 

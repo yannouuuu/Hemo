@@ -11,7 +11,7 @@ type Language = 'CLI' | 'TypeScript' | 'Rust' | 'Swift' | 'Python' | 'Java' | 'K
 const languages: Language[] = ['CLI', 'TypeScript', 'Rust', 'Swift', 'Python', 'Java', 'Kotlin', 'Go'];
 
 const codeSamples: Record<Language, string> = {
-  CLI: `$ blood run hemo.cli.main -- moodle courses --live -u lille
+  CLI: `$ blood run hemo.cli.main -- moodle courses --live --profile campus.json
 {
   "courses": [
     { "id": 101, "name": "Distributed Systems" },

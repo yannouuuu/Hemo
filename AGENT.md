@@ -8,9 +8,9 @@ Read this guide before editing any file in Hemo.
 - **Strict module isolation:**
   - `packages/hemo-core/` (`caps: []`) stays **100% service-agnostic** (effects `Http`, `Auth`, `Cache`, `Retry`, `Clock`, `Logger`, `I18n`, typed `Error`, CAS helpers, mock layers). Never add vendor/service types, endpoints, or `MessageKey` variants here.
   - Service packages (`packages/hemo-scodoc/`, `packages/hemo-moodle/`, `packages/hemo-ent/`, `packages/hemo-izly/`, `packages/hemo-crous/`, and any future `hemo-<name>/`) declare `caps: []`, depend **only on `hemo-core`**, and **never depend on each other**.
-  - `packages/hemo-directory/` (`caps: []`) is an optional university preset registry resolving short IDs (e.g. `"lille"`) into typed service configs.
+  - `packages/hemo-discover/` (`caps: []`) provides universal, zero-hardcoding campus auto-discovery (`discover_campus`) and portable `CampusProfile` loading (`--profile` / `HEMO_PROFILE`), emitting localized EN/FR `SupportRequest` notices with pre-filled GitHub issue links (`template=new_service.yml`) whenever a service or ENT engine is not yet supported.
   - `packages/hemo-live/` isolates real Blood HTTPS/TLS 1.3 (+ TLS 1.2 fallback), `CookieJar`, tracked redirects, and Apereo CAS layers.
-- **Credential & fixture hygiene:** Pass real tokens, cookies, and CAS credentials strictly via env vars (`HEMO_CAS_USER`, `HEMO_CAS_PASS`, `HEMO_MOODLE_TOKEN`, etc.). Never hardcode or commit personal credentials, tokens, or real student records.
+- **Zero hardcoding & credential hygiene:** Never hardcode university presets or campus URLs in library packages or fixtures — every service works against any instance URL or discovered `CampusProfile`. Pass real tokens, cookies, and CAS credentials strictly via env vars (`HEMO_CAS_USER`, `HEMO_CAS_PASS`, `HEMO_MOODLE_TOKEN`, etc.). Never hardcode or commit personal credentials, tokens, or real student records.
 
 ## 2. Blood Conventions (`0.0.25`)
 
