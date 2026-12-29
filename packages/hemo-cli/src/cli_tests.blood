@@ -37,6 +37,10 @@ test "parse_args resolves generic service routes, flags, and --json" {
     assert contents_opts.route == Route { service: "moodle", action: "contents" }
     assert contents_opts.course_id == 202
     assert contents_opts.course_id_explicit
+
+    let izly_opts = parse_args(["izly", "balance", "--json"], .En)?
+    assert izly_opts.route == Route { service: "izly", action: "balance" }
+    assert izly_opts.json_output
 }
 
 test "exit_code_for_error maps every ErrorKind deterministically" {
@@ -104,6 +108,7 @@ test "render_help builds service summary dynamically in EN and FR" {
         assert text.contains("scodoc <probe|init|semesters|bulletin|absences|histograms>")
         assert text.contains("moodle <public-config|site-info|courses|contents|assignments|files|announcements>")
         assert text.contains("ent <probe|dashboard|apps|news|courses|tasks|bookmarks|spaces|preferences>")
+        assert text.contains("izly <summary|balance|tariff|operations|otp|login|tokenize|refresh>")
     }
     provide { hemo.core.I18n.Catalog(.Fr) } {
         let text = render_help()
@@ -117,6 +122,7 @@ test "execute demo works fully offline against MemFs and produces valid JSON" {
         std.sys.Fs.make_dir_all("/fx/scodoc")?
         std.sys.Fs.make_dir_all("/fx/moodle")?
         std.sys.Fs.make_dir_all("/fx/ent/typo3")?
+        std.sys.Fs.make_dir_all("/fx/izly")?
         std.sys.write_text("/fx/scodoc/init.json", r#"{"auth":{"session":"20250042","statut":10},"config":{"name":"Camille","statut":10},"semestres":[{"formsemestre_id":142,"semestre_id":3,"titre":"S3","annee_scolaire":"2025-2026"}]}"#)?
         std.sys.write_text("/fx/scodoc/semesters.json", r#"[{"formsemestre_id":142,"semestre_id":3,"titre":"S3","annee_scolaire":"2025-2026"}]"#)?
         std.sys.write_text("/fx/scodoc/bulletin.json", r#"{"relevé":{"type":"BUT","publie":true,"etudiant":{"nom":"EXEMPLE","prenom":"Camille","code_nip":"20250042"},"semestre":{"numero":3,"notes":{"value":"15.0"},"rang":{"value":1,"total":20}},"ues":{},"ressources":{},"saes":{}},"absences":[]}"#)?
@@ -134,6 +140,13 @@ test "execute demo works fully offline against MemFs and produces valid JSON" {
         std.sys.write_text("/fx/ent/typo3/courses.html", r#"<html><ul></ul></html>"#)?
         std.sys.write_text("/fx/ent/typo3/spaces.html", r#"<html><div data-udashboard-token="tok"></div></html>"#)?
         std.sys.write_text("/fx/ent/typo3/preferences.html", r#"<html><div data-udashboard-token="tok"></div></html>"#)?
+        std.sys.write_text("/fx/izly/login.xml", r#"<LogonResponse><LogonResult>&lt;LOGON&gt;&lt;SALT&gt;s&lt;/SALT&gt;&lt;UID&gt;1&lt;/UID&gt;&lt;/LOGON&gt;</LogonResult></LogonResponse>"#)?
+        std.sys.write_text("/fx/izly/balance.json", r#"{"IsSessionValidResult":{"UP":{"BAL":"14.80"}}}"#)?
+        std.sys.write_text("/fx/izly/tariff.json", r#"{"GetContactDetailsResult":{"Result":{"IzlyProfile":{"NumeroTarif":98,"CodeSociete":10}}}}"#)?
+        std.sys.write_text("/fx/izly/operations_payments.json", r#"{"GetHomePageOperationsResult":{"Result":[]}}"#)?
+        std.sys.write_text("/fx/izly/operations_topups.json", r#"{"GetHomePageOperationsResult":{"Result":[]}}"#)?
+        std.sys.write_text("/fx/izly/operations_transfers.json", r#"{"GetHomePageOperationsResult":{"Result":[]}}"#)?
+        std.sys.write_text("/fx/izly/refresh.json", r#"{"LogonLightResult":{"Result":{"SessionId":"s2","Tokens":{"AccessToken":"a2","RefreshToken":"r2"}}}}"#)?
 
         let options = parse_args(["demo", "--lang", "fr", "--fixtures", "/fx", "--logs", "--json"], .En)?
         let output = execute(options)?
@@ -143,6 +156,7 @@ test "execute demo works fully offline against MemFs and produces valid JSON" {
         assert cur.field("locale")?.as_str()? == "fr"
         assert cur.field("service")?.as_str()? == "all"
         assert cur.field("data")?.field("ent_dashboard")?.field("profile")?.field("display_name")?.as_str()? == "Camille Exemple"
+        assert cur.field("data")?.field("izly_summary")?.field("balance")?.field("currency")?.as_str()? == "EUR"
         assert cur.field("cache")?.field("hits")?.as_u64()? >= 2
         assert cur.field("logs")?.kind()? is .Array
     }
@@ -182,5 +196,20 @@ test "repository synthetic fixtures parse cleanly across scodoc, moodle, and ent
         assert univ_cur.field("service")?.as_str()? == "directory"
         assert univ_cur.field("data")?.index(0)?.field("id")?.as_str()? == "lille"
         assert univ_cur.field("data")?.index(0)?.field("ent")?.field("provider")?.as_str()? == "Typo3Portal"
+
+        let izly_summary = execute(parse_args(["izly", "summary", "--fixtures", "fixtures", "--json"], .En)?)?
+        let iz_cur = std.json.Cursor.new(izly_summary)
+        assert iz_cur.field("service")?.as_str()? == "izly"
+        assert iz_cur.field("data")?.field("tariff")?.field("is_scholarship")?.as_bool()? == true
+        assert iz_cur.field("data")?.field("transactions")?.index(0)?.field("id")?.as_str()? == "5010"
+
+        let izly_otp = execute(parse_args(["izly", "otp", "--fixtures", "fixtures", "--json"], .En)?)?
+        assert std.json.Cursor.new(izly_otp).field("data")?.field("otp_code")?.as_str()? == "U6bc7VRhA0ECB3UcMhpiwRueKxU"
+
+        let izly_tok = execute(parse_args(["izly", "tokenize", "--fixtures", "fixtures", "--json"], .En)?)?
+        assert std.json.Cursor.new(izly_tok).field("data")?.field("profile")?.field("first_name")?.as_str()? == "Camille"
+
+        let izly_ref = execute(parse_args(["izly", "refresh", "--fixtures", "fixtures", "--json"], .En)?)?
+        assert std.json.Cursor.new(izly_ref).field("data")?.field("counter")?.as_u64()? == 1
     }
 }
