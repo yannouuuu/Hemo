@@ -62,7 +62,7 @@ export const docCategories: DocCategory[] = [
       { slug: 'hemo-scodoc', title: 'hemo-scodoc' },
       { slug: 'hemo-moodle', title: 'hemo-moodle' },
       { slug: 'hemo-ent', title: 'hemo-ent' },
-      { slug: 'hemo-directory', title: 'hemo-directory' },
+      { slug: 'hemo-discover', title: 'hemo-discover' },
       { slug: 'hemo-live', title: 'hemo-live' },
     ],
   },
@@ -83,7 +83,7 @@ export const docCategories: DocCategory[] = [
     pages: [
       { slug: 'add-a-service', title: 'Add a Service' },
       { slug: 'multi-language', title: 'Use from Any Language' },
-      { slug: 'university-presets', title: 'University Presets' },
+      { slug: 'campus-discovery', title: 'Campus Discovery' },
       { slug: 'ent-providers', title: 'ENT Providers' },
     ],
   },

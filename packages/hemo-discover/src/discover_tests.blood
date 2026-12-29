@@ -1,0 +1,182 @@
+/// Unit and mock-effect tests for `hemo-discover`: domain normalization,
+/// dynamic CROUS region matching, GitHub issue URL generation, `CampusProfile`
+/// JSON/envelope decoding, and unsupported portal feedback in EN & FR.
+namespace hemo.discover
+
+test "normalize_domain cleans domains, emails, URLs, and common subdomains" {
+    assert normalize_domain("campus-alpha.edu")? == "campus-alpha.edu"
+    assert normalize_domain("student@etu.campus-alpha.edu")? == "campus-alpha.edu"
+    assert normalize_domain("https://Moodle.Campus-Alpha.edu/login/index.php")? == "campus-alpha.edu"
+    assert normalize_domain("http://ent.sub.example.fr:8443/home")? == "sub.example.fr"
+    assert normalize_domain("demo.mock.local")? == "demo.mock.local"
+
+    assert (try normalize_domain("")).is_err()
+    assert (try normalize_domain("localhost")).is_err()
+    assert (try normalize_domain("bad host.edu")).is_err()
+}
+
+test "match_crous_region matches live region slugs dynamically without hardcoded presets" {
+    let regions = [
+        hemo.crous.Region { id: 1, slug: "aix.marseille", name: "Aix-Marseille", raw_name: "FLUX AIX-MARSEILLE", feed_url: "http://crous.mock.local/feed/aix.marseille/externe/crous-aix.marseille.min.json", is_default: false },
+        hemo.crous.Region { id: 2, slug: "bordeaux", name: "Bordeaux", raw_name: "FLUX BORDEAUX", feed_url: "http://crous.mock.local/feed/bordeaux/externe/crous-bordeaux.min.json", is_default: false },
+        hemo.crous.Region { id: 3, slug: "lyon", name: "Lyon", raw_name: "FLUX LYON", feed_url: "http://crous.mock.local/feed/lyon/externe/crous-lyon.min.json", is_default: false },
+        hemo.crous.Region { id: 4, slug: "montpellier", name: "Montpellier", raw_name: "FLUX MONTPELLIER", feed_url: "http://crous.mock.local/feed/montpellier/externe/crous-montpellier.min.json", is_default: false },
+        hemo.crous.Region { id: 5, slug: "demo", name: "Demo", raw_name: "FLUX DEMO", feed_url: "http://crous.mock.local/feed/demo/externe/crous-demo.min.json", is_default: true },
+    ]
+
+    let .Some(b) = match_crous_region("u-bordeaux.example.fr", regions) else { assert false; return }
+    assert b.slug == "bordeaux"
+
+    let .Some(l) = match_crous_region("univ-lyon1.example.fr", regions) else { assert false; return }
+    assert l.slug == "lyon"
+
+    let .Some(m) = match_crous_region("univ-montp3.example.fr", regions) else { assert false; return }
+    assert m.slug == "montpellier"
+
+    let .Some(am) = match_crous_region("univ-marseille.example.fr", regions) else { assert false; return }
+    assert am.slug == "aix.marseille"
+
+    let .Some(d) = match_crous_region("demo.mock.local", regions) else { assert false; return }
+    assert d.slug == "demo"
+
+    assert match_crous_region("unknown-campus.example.edu", regions).is_none()
+}
+
+test "build_issue_url and extract_html_title format clean GitHub issue links" {
+    let url = build_issue_url("ent", "campus.example.edu", .Some("https://ent.campus.example.edu"))
+    assert url.starts_with(NEW_SERVICE_ISSUE_URL)
+    assert url.contains("&title=%5BService%5D%20Add%20ent%20support%20for%20campus.example.edu")
+    assert url.contains("&university=campus.example.edu")
+    assert url.contains("&service_url=https%3A%2F%2Fent.campus.example.edu")
+
+    assert extract_html_title("<html><head><TITLE>  Mon ENT\n  Campus  </title></head></html>") == "Mon ENT Campus"
+    assert extract_html_title("<html><body>no title</body></html>") == ""
+}
+
+test "discover_campus discovers all supported services with zero unsupported notices" {
+    let moodle_url = hemo.moodle.public_config_url(hemo.moodle.Config { base_url: "https://moodle.demo.mock.local" })
+    let ent_url = "https://ent.demo.mock.local/"
+    let scodoc_url = hemo.scodoc.first_connection_url(hemo.scodoc.Config { base_url: "https://scodoc.demo.mock.local" })
+    let crous_url = "http://crous.mock.local/feed/feeds.json"
+
+    let table = hemo.core.MockHttpTable.new()
+        .with_ok(moodle_url, r#"[{"error":false,"data":{"wwwroot":"https://moodle.demo.mock.local","sitename":"Campus Demo Moodle","enablewebservices":1,"enablemobilewebservice":0,"lang":"fr","identityproviders":[{"name":"CAS","url":"https://moodle.demo.mock.local/login/index.php?authCAS=CAS"}]}}]"#)
+        .with_ok(ent_url, r#"<html><head><title>ENT Demo</title></head><body><div class="ent-wrapper--nologin"><a href="/?tx_ul2fecas_pi1%5Bcmd%5D=CASLOG">Login</a></div></body></html>"#)
+        .with_ok(scodoc_url, r#"{"redirect":"/services/doAuth.php"}"#)
+        .with_ok(crous_url, r#"{"results":[{"id":10,"name":"FLUX DEMO","url":"http://crous.mock.local/feed/demo/externe/crous-demo.min.json","is_default":true}]}"#)
+
+    provide {
+        hemo.core.Http.Mock(move table),
+        hemo.core.Clock.Fixed(1_000),
+        hemo.core.Cache.Memory(),
+        hemo.core.Retry.Immediate(hemo.core.RetryPolicy { max_attempts: 1 }),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.En),
+    } {
+        let profile = discover_campus(
+            "student@etu.demo.mock.local",
+            Options { crous_base_url: "http://crous.mock.local/feed" },
+        )?
+        assert profile.domain == "demo.mock.local"
+        assert profile.unsupported.is_empty()
+        assert profile.moodle_config()?.base_url == "https://moodle.demo.mock.local"
+        assert profile.ent_config()?.provider == .Typo3Portal
+        assert profile.scodoc_config()?.base_url == "https://scodoc.demo.mock.local"
+        assert profile.crous_region()? == "demo"
+        assert profile.izly_config().soap_url == "https://soap.izly.fr/Service.asmx"
+
+        // Round-trip both bare CampusProfile JSON and wrapped CLI envelope JSON.
+        let bare_json = std.json.encode(profile)
+        let decoded_bare = parse_profile_json(bare_json)?
+        assert decoded_bare == profile
+
+        let wrapped_json = "{\"ok\":true,\"schema_version\":\"1.0\",\"service\":\"discover\",\"data\":${bare_json}}"
+        let decoded_wrapped = parse_profile_json(wrapped_json)?
+        assert decoded_wrapped == profile
+    }
+}
+
+test "discover_campus reports unsupported ENT engines with localized EN/FR feedback and GitHub issue URL" {
+    let ent_url = "https://ent.other.mock.local/"
+    let table_en = hemo.core.MockHttpTable.new()
+        .with_ok(ent_url, r#"<html><head><title>Mon Portail (uPortal)</title></head><body><div id="uportal-root">Login</div></body></html>"#)
+    let table_fr = table_en.clone()
+
+    provide {
+        hemo.core.Http.Mock(move table_en),
+        hemo.core.Clock.Fixed(1_000),
+        hemo.core.Cache.Memory(),
+        hemo.core.Retry.Immediate(hemo.core.RetryPolicy { max_attempts: 1 }),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.En),
+    } {
+        let profile = discover_campus(
+            "other.mock.local",
+            Options { crous_base_url: "http://crous.mock.local/feed" },
+        )?
+        assert profile.ent.is_none()
+        assert profile.unsupported.len() == 4
+        let ent_req = find_support_request(profile.unsupported, "ent")
+        let .Some(req) = ent_req else { assert false; return }
+        assert req.reason == .UnsupportedEngine
+        assert req.detected_url == .Some("https://ent.other.mock.local")
+        assert req.detected_title == "Mon Portail (uPortal)"
+        assert req.message.contains("not yet supported")
+        assert req.issue_url.starts_with(NEW_SERVICE_ISSUE_URL)
+        assert req.issue_url.contains("service_url=https%3A%2F%2Fent.other.mock.local")
+
+        // Missing config extractors fail with ErrorKind.Unsupported.
+        match try profile.ent_config() {
+            .Ok(_) => assert false
+            .Err(err) => assert err.kind == .Unsupported
+        }
+    }
+
+    provide {
+        hemo.core.Http.Mock(move table_fr),
+        hemo.core.Clock.Fixed(1_000),
+        hemo.core.Cache.Memory(),
+        hemo.core.Retry.Immediate(hemo.core.RetryPolicy { max_attempts: 1 }),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.Fr),
+    } {
+        let profile = discover_campus(
+            "other.mock.local",
+            Options { crous_base_url: "http://crous.mock.local/feed" },
+        )?
+        let .Some(req) = find_support_request(profile.unsupported, "ent") else { assert false; return }
+        assert req.reason == .UnsupportedEngine
+        assert req.message.contains("pas encore pris en charge")
+        assert req.message.contains("GitHub")
+    }
+
+    // Auth-gated (HTTP 401/403) ENT hosts still report UnsupportedEngine with detected_url.
+    let gated_table = hemo.core.MockHttpTable.new()
+        .with_response("https://ent.gated.mock.local/", hemo.core.HttpResponse.with_status(401, "Unauthorized"))
+    provide {
+        hemo.core.Http.Mock(move gated_table),
+        hemo.core.Clock.Fixed(1_000),
+        hemo.core.Cache.Memory(),
+        hemo.core.Retry.Immediate(hemo.core.RetryPolicy { max_attempts: 1 }),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.En),
+    } {
+        let profile = discover_campus(
+            "gated.mock.local",
+            Options { crous_base_url: "http://crous.mock.local/feed" },
+        )?
+        let .Some(req) = find_support_request(profile.unsupported, "ent") else { assert false; return }
+        assert req.reason == .UnsupportedEngine
+        assert req.detected_url == .Some("https://ent.gated.mock.local")
+        assert req.issue_url.contains("service_url=https%3A%2F%2Fent.gated.mock.local")
+    }
+}
+
+priv fn find_support_request(items: [SupportRequest], service: str) -> Option<SupportRequest> {
+    for item in items {
+        if item.service == service {
+            return .Some(item.clone())
+        }
+    }
+    .None
+}

@@ -86,6 +86,7 @@ priv fn run_live_moodle(
     options: CliOptions,
 ) -> str needs {
     std.sys.Env,
+    std.sys.Fs,
     hemo.core.Http,
     hemo.core.Cache,
     hemo.core.Retry,
@@ -153,18 +154,21 @@ priv fn run_moodle_with_cas(
 
 priv fn resolve_live_moodle_config(
     options: CliOptions,
-) -> hemo.moodle.Config needs { std.sys.Env } fails { hemo.core.Error } {
+) -> hemo.moodle.Config needs { std.sys.Env, std.sys.Fs } fails { hemo.core.Error } {
     if !options.base_url.is_empty() {
         return hemo.moodle.Config { base_url: options.base_url.clone() }
     }
-    if resolve_university_opt(options)? is .Some(univ) {
-        return univ.moodle_config()?
+    if load_explicit_profile_opt(options)? is .Some(profile) {
+        return profile.moodle_config()?
     }
     if std.sys.Env.var("HEMO_MOODLE_URL") is .Some(env_url) && !env_url.is_empty() {
         return hemo.moodle.Config { base_url: env_url }
     }
+    if load_env_profile_opt()? is .Some(profile) {
+        return profile.moodle_config()?
+    }
     fail hemo.core.Error.invalid_input(
         .ErrorInvalidArgument,
-        "--university <id>, --url, or HEMO_MOODLE_URL is required with --live",
+        "--profile <campus.json>, --url, HEMO_MOODLE_URL, or HEMO_PROFILE is required with --live",
     )
 }

@@ -14,7 +14,8 @@
     "message_key",
     "status",
     "detail",
-    "message"
+    "message",
+    "help_url"
   ],
   "properties": {
     "ok": {
@@ -52,6 +53,10 @@
     "message": {
       "type": "string",
       "description": "Human-readable message localized in the active locale."
+    },
+    "help_url": {
+      "type": ["string", "null"],
+      "description": "Actionable link such as the GitHub new-service issue template URL when kind is Unsupported."
     }
   },
   "$defs": {

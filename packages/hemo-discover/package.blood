@@ -1,10 +1,12 @@
 Package {
-    name: "hemo-directory"
+    name: "hemo-discover"
     caps: []
     deps: [
         Dep { name: "hemo-core", source: .Path { path: "../hemo-core" }, caps: [] }
         Dep { name: "hemo-scodoc", source: .Path { path: "../hemo-scodoc" }, caps: [] }
         Dep { name: "hemo-moodle", source: .Path { path: "../hemo-moodle" }, caps: [] }
         Dep { name: "hemo-ent", source: .Path { path: "../hemo-ent" }, caps: [] }
+        Dep { name: "hemo-izly", source: .Path { path: "../hemo-izly" }, caps: [] }
+        Dep { name: "hemo-crous", source: .Path { path: "../hemo-crous" }, caps: [] }
     ]
 }

@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yannouuuu/Hemo/schema/v1/discover.schema.json",
+  "title": "HemoDiscoverEnvelope",
+  "description": "JSON stdout contract for `hemo discover <domain|email> [--live] [--json]`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ok",
+    "schema_version",
+    "locale",
+    "status",
+    "service",
+    "command",
+    "cache",
+    "data"
+  ],
+  "properties": {
+    "ok": { "const": true },
+    "schema_version": { "type": "string", "const": "1.0" },
+    "locale": { "type": "string", "enum": ["en", "fr"] },
+    "status": { "type": "string" },
+    "service": { "const": "discover" },
+    "command": { "const": "campus" },
+    "cache": { "$ref": "#/$defs/CacheStats" },
+    "logs": { "type": "array", "items": { "$ref": "#/$defs/LogEntry" } },
+    "data": { "$ref": "#/$defs/CampusProfile" }
+  },
+  "$defs": {
+    "CacheStats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hits", "misses", "puts"],
+      "properties": {
+        "hits": { "type": "integer", "minimum": 0 },
+        "misses": { "type": "integer", "minimum": 0 },
+        "puts": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "LogEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "message_key", "detail", "timestamp_ms"],
+      "properties": {
+        "level": { "type": "string", "enum": ["Debug", "Info", "Warn", "Error"] },
+        "message_key": { "type": "string" },
+        "detail": { "type": "string" },
+        "timestamp_ms": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ProviderKind": {
+      "type": "string",
+      "enum": ["Auto", "Typo3Portal"]
+    },
+    "ProviderCapabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dashboard",
+        "apps",
+        "favorites_write",
+        "news",
+        "moodle_links",
+        "tasks_crud",
+        "bookmarks_crud",
+        "spaces_crud",
+        "layout_write"
+      ],
+      "properties": {
+        "dashboard": { "type": "boolean" },
+        "apps": { "type": "boolean" },
+        "favorites_write": { "type": "boolean" },
+        "news": { "type": "boolean" },
+        "moodle_links": { "type": "boolean" },
+        "tasks_crud": { "type": "boolean" },
+        "bookmarks_crud": { "type": "boolean" },
+        "spaces_crud": { "type": "boolean" },
+        "layout_write": { "type": "boolean" }
+      }
+    },
+    "UnsupportedReason": {
+      "type": "string",
+      "enum": ["UnsupportedEngine", "NotDetected"]
+    },
+    "SupportRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "service",
+        "reason",
+        "detected_url",
+        "detected_title",
+        "message",
+        "issue_url"
+      ],
+      "properties": {
+        "service": { "type": "string" },
+        "reason": { "$ref": "#/$defs/UnsupportedReason" },
+        "detected_url": { "type": ["string", "null"] },
+        "detected_title": { "type": "string" },
+        "message": { "type": "string" },
+        "issue_url": { "type": "string" }
+      }
+    },
+    "MoodleDiscovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "base_url",
+        "site_name",
+        "lang",
+        "enable_webservices",
+        "enable_mobile_webservice",
+        "cas_login_url"
+      ],
+      "properties": {
+        "base_url": { "type": "string" },
+        "site_name": { "type": "string" },
+        "lang": { "type": "string" },
+        "enable_webservices": { "type": "boolean" },
+        "enable_mobile_webservice": { "type": "boolean" },
+        "cas_login_url": { "type": ["string", "null"] }
+      }
+    },
+    "EntDiscovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base_url", "provider", "capabilities", "title", "login_url"],
+      "properties": {
+        "base_url": { "type": "string" },
+        "provider": { "$ref": "#/$defs/ProviderKind" },
+        "capabilities": { "$ref": "#/$defs/ProviderCapabilities" },
+        "title": { "type": "string" },
+        "login_url": { "type": "string" }
+      }
+    },
+    "ScodocDiscovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base_url", "auth_redirect_url"],
+      "properties": {
+        "base_url": { "type": "string" },
+        "auth_redirect_url": { "type": ["string", "null"] }
+      }
+    },
+    "CrousDiscovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["region_slug", "region_name", "feed_url"],
+      "properties": {
+        "region_slug": { "type": "string" },
+        "region_name": { "type": "string" },
+        "feed_url": { "type": "string" }
+      }
+    },
+    "IzlyDiscovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["soap_url", "rest_base_url"],
+      "properties": {
+        "soap_url": { "type": "string" },
+        "rest_base_url": { "type": "string" }
+      }
+    },
+    "CampusProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "domain",
+        "moodle",
+        "ent",
+        "scodoc",
+        "crous",
+        "izly",
+        "unsupported",
+        "issue_template_url"
+      ],
+      "properties": {
+        "domain": { "type": "string" },
+        "moodle": { "oneOf": [{ "$ref": "#/$defs/MoodleDiscovery" }, { "type": "null" }] },
+        "ent": { "oneOf": [{ "$ref": "#/$defs/EntDiscovery" }, { "type": "null" }] },
+        "scodoc": { "oneOf": [{ "$ref": "#/$defs/ScodocDiscovery" }, { "type": "null" }] },
+        "crous": { "oneOf": [{ "$ref": "#/$defs/CrousDiscovery" }, { "type": "null" }] },
+        "izly": { "$ref": "#/$defs/IzlyDiscovery" },
+        "unsupported": { "type": "array", "items": { "$ref": "#/$defs/SupportRequest" } },
+        "issue_template_url": { "type": "string" }
+      }
+    }
+  }
+}

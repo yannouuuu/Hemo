@@ -4,6 +4,18 @@
 /// `src/providers/<engine>/`.
 namespace hemo.ent
 
+/// Purely inspects landing page HTML to detect and parse public `PortalInfo`.
+/// Returns `.None` when the HTML does not match any supported ENT engine.
+pub fn inspect_portal_html(base_url: str, html: str) -> Option<PortalInfo> {
+    let .Some(detected) = detect_provider_from_html(html) else {
+        return .None
+    }
+    match detected {
+        .Typo3Portal => .Some(hemo.ent.typo3.parse_portal_info(base_url, html))
+        .Auto => .None
+    }
+}
+
 /// Probes `config.base_url` without credentials, detects the ENT portal engine
 /// (when `config.provider == .Auto`), caches the detected provider, and returns
 /// normalized `PortalInfo` (provider kind, capabilities, login URL, public links).

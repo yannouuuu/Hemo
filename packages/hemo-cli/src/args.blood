@@ -15,8 +15,11 @@ priv struct CliOptions {
     live: bool
     json_output: bool
     base_url: str
-    university: str
-    unit: str
+    profile_path: str
+    discover_target: str
+    moodle_url: str
+    ent_url: str
+    scodoc_url: str
     ent_provider: hemo.ent.ProviderKind
     fixtures_dir: str
     semester_id: str
@@ -34,8 +37,10 @@ priv struct ArgParseState {
     live: bool = false
     json_output: bool = false
     base_url: str = ""
-    university: str = ""
-    unit: str = ""
+    profile_path: str = ""
+    moodle_url: str = ""
+    ent_url: str = ""
+    scodoc_url: str = ""
     ent_provider: hemo.ent.ProviderKind = .Auto
     fixtures_dir: str = "fixtures"
     semester_id: str = ""
@@ -66,10 +71,10 @@ priv fn parse_args(
     } else {
         resolve_route(state.positionals)?
     }
-    let university = if route.service == "universities" && state.university.is_empty() && !route.action.is_empty() {
+    let discover_target = if route.service == "discover" {
         route.action.clone()
     } else {
-        state.university
+        ""
     }
     CliOptions {
         route,
@@ -77,8 +82,11 @@ priv fn parse_args(
         live: state.live,
         json_output: state.json_output,
         base_url: state.base_url,
-        university,
-        unit: state.unit,
+        profile_path: state.profile_path,
+        discover_target,
+        moodle_url: state.moodle_url,
+        ent_url: state.ent_url,
+        scodoc_url: state.scodoc_url,
         ent_provider: state.ent_provider,
         fixtures_dir: state.fixtures_dir,
         semester_id: state.semester_id,
@@ -157,10 +165,14 @@ priv fn apply_value_flag(
     let flag = args[index]
     if flag == "--url" {
         state.base_url = next_value(args, index, flag)?
-    } else if flag == "--university" || flag == "-u" {
-        state.university = next_value(args, index, flag)?
-    } else if flag == "--unit" {
-        state.unit = next_value(args, index, flag)?
+    } else if flag == "--profile" || flag == "-p" {
+        state.profile_path = next_value(args, index, flag)?
+    } else if flag == "--moodle-url" {
+        state.moodle_url = next_value(args, index, flag)?
+    } else if flag == "--ent-url" {
+        state.ent_url = next_value(args, index, flag)?
+    } else if flag == "--scodoc-url" {
+        state.scodoc_url = next_value(args, index, flag)?
     } else if flag == "--provider" {
         state.ent_provider = hemo.ent.ProviderKind.from_str(next_value(args, index, flag)?)?
     } else if flag == "--lang" {
@@ -215,8 +227,8 @@ priv fn resolve_route(positionals: Vec<str>) -> Route fails { hemo.core.Error } 
         }
         return Route { service: "demo", action: "" }
     }
-    if first == "universities" || first == "univs" {
-        return Route { service: "universities", action }
+    if first == "discover" {
+        return Route { service: "discover", action }
     }
     if is_registered_service(first) {
         return Route { service: first.clone(), action }

@@ -5,14 +5,14 @@ Hemo stays **100% Blood** with **zero hand-maintained FFI or per-language SDKs**
 ## Wire Contract (`stdout` / `stderr` / Exit Codes)
 
 - **`stdout` (success, exit `0`):** Strict machine-readable JSON envelope (`ok: true`, `schema_version: "1.0"`, `service`, `command`, `cache`, `data`). Compact single-line JSON is emitted automatically whenever `stdout` is piped (`!isatty(1)`) or `--json` is passed; interactive TTYs pretty-print by default.
-- **`stderr` (failure, exit `1`..`7`):** Single-line JSON error envelope matching [`schema/error.schema.json`](../schema/error.schema.json) (`ok: false`, `schema_version`, `exit_code`, `locale`, `kind`, `message_key`, `status`, `detail`, `message`). `stdout` remains empty on failure.
+- **`stderr` (failure, exit `1`..`7`):** Single-line JSON error envelope matching [`schema/error.schema.json`](../schema/error.schema.json) (`ok: false`, `schema_version`, `exit_code`, `locale`, `kind`, `message_key`, `status`, `detail`, `message`, `help_url`). When `kind` is `Unsupported` (exit code `6`), `help_url` points directly to the GitHub `new_service.yml` issue form. `stdout` remains empty on failure.
 - **Credentials:** Passed strictly via environment variables (`HEMO_CAS_USER`, `HEMO_CAS_PASS`, `HEMO_MOODLE_TOKEN`, `HEMO_SCODOC_TOKEN`, `HEMO_SCODOC_COOKIE`, `HEMO_ENT_COOKIE`) — never logged or persisted.
 
 | Exit Code | Meaning | `ErrorKind` |
 |---|---|---|
 | `0` | Success | — |
 | `1` | Unexpected runtime / I/O error | `IoError` |
-| `2` | Invalid arguments, unknown command, or unknown university | `InvalidInput` |
+| `2` | Invalid arguments or unknown command | `InvalidInput` |
 | `3` | Authentication, authorization, or CAS failure | `AuthRequired`, `AuthExpired`, `AccessDenied`, `CasRejected` |
 | `4` | Network transport or upstream HTTP error | `HttpTransport`, `HttpStatus` |
 | `5` | Upstream payload normalization error | `Parse` |
@@ -29,7 +29,7 @@ Every module publishes one self-contained Draft 2020-12 JSON Schema under [`sche
 - [`schema/ent.schema.json`](../schema/ent.schema.json)
 - [`schema/izly.schema.json`](../schema/izly.schema.json)
 - [`schema/crous.schema.json`](../schema/crous.schema.json)
-- [`schema/directory.schema.json`](../schema/directory.schema.json)
+- [`schema/discover.schema.json`](../schema/discover.schema.json)
 
 Generate strongly typed structs/interfaces directly in your target language without maintaining manual bindings:
 
@@ -56,7 +56,8 @@ export async function hemo<T>(args: string[], env = process.env): Promise<T> {
     throw JSON.parse(err.stderr || "{}");
   }
 }
-// const bulletin = await hemo(["scodoc", "bulletin", "--live", "-u", "lille"]);
+// const profile = await hemo(["discover", "example.edu", "--live"]);
+// const bulletin = await hemo(["scodoc", "bulletin", "--live", "--profile", "campus.json"]);
 ```
 
 ### Python
@@ -72,7 +73,7 @@ def hemo(args: list[str], env: dict[str, str] | None = None):
     if proc.returncode != 0:
         raise RuntimeError(json.loads(proc.stderr))
     return json.loads(proc.stdout)["data"]
-# courses = hemo(["moodle", "courses", "--live", "-u", "lille"])
+# courses = hemo(["moodle", "courses", "--live", "--profile", "campus.json"])
 ```
 
 ### Swift

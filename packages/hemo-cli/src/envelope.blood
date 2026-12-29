@@ -69,6 +69,11 @@ priv fn format_envelope_with<T: std.Json>(
 
 priv fn render_error_json(locale: hemo.core.Locale, err: hemo.core.Error) -> str {
     let exit_code = exit_code_for_error(err)
+    let help_url: Option<str> = if err.kind is .Unsupported {
+        .Some(hemo.discover.NEW_SERVICE_ISSUE_URL)
+    } else {
+        .None
+    }
     provide { hemo.core.I18n.Catalog(locale) } {
         let localized = err.localized()
         let w = std.json.Writer.new()
@@ -82,6 +87,7 @@ priv fn render_error_json(locale: hemo.core.Locale, err: hemo.core.Error) -> str
             w.field_u64("status", err.status.to_u64())
             w.field_str("detail", err.detail)
             w.field_str("message", localized)
+            w.field("help_url", help_url)
         }
         w.finish()
     }

@@ -62,7 +62,7 @@ graph TD
     Ent["hemo-ent<br/>Accueil · Applis · Actus · Tâches · Signets · Espaces"]
     Izly["hemo-izly<br/>SOAP/REST · Solde · Tarif · Historique · HOTP QR"]
     Crous["hemo-crous<br/>Régions · Restos U · Menus · Actualités"]
-    Dir["hemo-directory<br/>Registre d'universités · Presets (lille, ...)"]
+    Discover["hemo-discover<br/>Auto-découverte · CampusProfile · Lien Issue GitHub"]
     Live["hemo-live<br/>HTTP Blood · TLS 1.3/1.2 · CookieJar · Apereo CAS"]
     CLI["hemo-cli<br/>CLI JSON localisée (--live / hors-ligne)"]
 
@@ -72,15 +72,17 @@ graph TD
     Core --> Izly
     Core --> Crous
     Core --> Live
-    ScoDoc --> Dir
-    Moodle --> Dir
-    Ent --> Dir
+    ScoDoc --> Discover
+    Moodle --> Discover
+    Ent --> Discover
+    Izly --> Discover
+    Crous --> Discover
     ScoDoc --> CLI
     Moodle --> CLI
     Ent --> CLI
     Izly --> CLI
     Crous --> CLI
-    Dir --> CLI
+    Discover --> CLI
     Live --> CLI
 ```
 
@@ -96,7 +98,7 @@ graph TD
 | **[`hemo-ent`](packages/hemo-ent/)** | `hemo-core` | Client ENT multi-fournisseurs avec détection automatique du moteur (`ProviderKind.Auto`), matrice de capacités (`ProviderCapabilities`), surcharges `EndpointPaths` et adaptateurs isolés (dont `typo3` lecture/écriture CRUD complète) ([doc](packages/hemo-ent/README.fr.md)) |
 | **[`hemo-izly`](packages/hemo-izly/)** | `hemo-core` | Client Izly CROUS pur Blood (SOAP `Logon`/activation, solde REST, tarif boursier CROUS, opérations fusionnées, rafraîchissement `LogonLight` et codes OTP QR HMAC-SHA1 hors-ligne) ([doc](packages/hemo-izly/README.fr.md)) |
 | **[`hemo-crous`](packages/hemo-crous/)** | `hemo-core` | Client CROUS Mobile v2 pur Blood couvrant les 26 régions, les catalogues restos complets (20 champs, horaires, bitmask 7 jours, GPS, contacts, paiements, menus embarqués), menus XML quotidiens et actualités régionales ([doc](packages/hemo-crous/README.fr.md)) |
-| **[`hemo-directory`](packages/hemo-directory/)** | `hemo-core`, services | Registre d'universités pur (`caps: []`) et extensible résolvant des identifiants courts comme `"lille"` en configs `hemo-ent`, `hemo-moodle` et `hemo-scodoc` prêtes à l'emploi ([doc](packages/hemo-directory/README.fr.md)) |
+| **[`hemo-discover`](packages/hemo-discover/)** | `hemo-core`, services | Auto-découverte universelle pure (`caps: []`) et chargeur portable `CampusProfile` — zéro URL d'université codée en dur, avec lien d'issue GitHub EN/FR lorsqu'un service ou moteur ENT n'est pas encore supporté ([doc](packages/hemo-discover/README.fr.md)) |
 | **[`hemo-live`](packages/hemo-live/)** | `hemo-core`, `http` | Couches 100 % Blood HTTPS/TLS 1.3 (avec bascule TLS 1.2 auto pour serveurs legacy), `CookieJar`, redirections et SSO Apereo CAS dynamique |
 | **[`hemo-cli`](packages/hemo-cli/)** | workspace | CLI JSON EN/FR exécutant des requêtes en direct (`--live`) ou des démos hors-ligne |
 
@@ -113,34 +115,35 @@ blood pkg fetch
 blood check && blood lint && blood test
 ```
 
-### 2. Exécuter en direct via Blood HTTPS / CAS
+### 2. Découvrir n'importe quel campus et exécuter en direct (HTTPS / CAS)
 
-Utilisez soit un **preset d'université** (`-u lille` / `HEMO_UNIVERSITY=lille`), soit n'importe quelle `--url` personnalisée :
+Zéro preset d'université codé en dur — découvrez automatiquement n'importe quel domaine ou email étudiant une seule fois, sauvegardez le profil JSON généré et réutilisez-le sur tous les services (ou passez directement n'importe quelle `--url`) :
 
 ```sh
-# Lister les universités intégrées
-blood run hemo.cli.main -- universities --lang fr
+# 1. Auto-découvrir Moodle, ENT, ScoDoc, CROUS et Izly pour N'IMPORTE QUEL domaine (sans identifiant)
+blood run hemo.cli.main -- discover example.edu --live --lang fr --json > campus.json
 
-# Découverte publique ENT, Moodle & ScoDoc en passant simplement `-u lille` (sans identifiant)
-blood run hemo.cli.main -- ent probe --live -u lille --lang fr
-blood run hemo.cli.main -- moodle public-config --live -u lille --lang fr
-blood run hemo.cli.main -- scodoc probe --live -u lille --lang fr
+# 2. Réutiliser le profil découvert sur tous les services via --profile (ou HEMO_PROFILE)
+blood run hemo.cli.main -- ent probe --live --profile campus.json --lang fr
+blood run hemo.cli.main -- moodle public-config --live --profile campus.json --lang fr
+blood run hemo.cli.main -- crous restaurants --live --profile campus.json --lang fr
 
-# Appels authentifiés ENT, ScoDoc ou Moodle via Blood TLS 1.3 natif + SSO CAS
-HEMO_UNIVERSITY="lille" HEMO_CAS_USER="<identifiant>" HEMO_CAS_PASS="<mot-de-passe>" \
+# 3. Appels authentifiés ENT, ScoDoc ou Moodle via Blood TLS 1.3 natif + SSO CAS
+HEMO_PROFILE="campus.json" HEMO_CAS_USER="<identifiant>" HEMO_CAS_PASS="<mot-de-passe>" \
   blood run hemo.cli.main -- ent dashboard --live --lang fr
 
-HEMO_UNIVERSITY="lille" HEMO_CAS_USER="<identifiant>" HEMO_CAS_PASS="<mot-de-passe>" \
-  blood run hemo.cli.main -- scodoc bulletin --live --lang fr
-
-HEMO_UNIVERSITY="lille" HEMO_CAS_USER="<identifiant>" HEMO_CAS_PASS="<mot-de-passe>" \
+HEMO_PROFILE="campus.json" HEMO_CAS_USER="<identifiant>" HEMO_CAS_PASS="<mot-de-passe>" \
   blood run hemo.cli.main -- moodle courses --live --lang fr
 
-# Ou ciblez directement l'URL de n'importe quelle université (optionnel : --provider <auto|typo3>)
-blood run hemo.cli.main -- ent probe --live --url https://ent.example.edu --lang fr
+# Ou ciblez directement n'importe quelle URL personnalisée (ex. sous-domaine ScoDoc d'IUT ou jeton Moodle)
+HEMO_SCODOC_URL="https://notes.example.edu" HEMO_CAS_USER="<identifiant>" HEMO_CAS_PASS="<mot-de-passe>" \
+  blood run hemo.cli.main -- scodoc bulletin --live --lang fr
+
 HEMO_MOODLE_URL="https://moodle.example.edu" HEMO_MOODLE_TOKEN="<jeton>" \
   blood run hemo.cli.main -- moodle courses --live --lang fr
 ```
+
+> Si `hemo discover` détecte un moteur ENT non pris en charge ou un service manquant, la réponse JSON inclut une notice `unsupported[]` localisée contenant un [lien pré-rempli pour ouvrir une issue GitHub](https://github.com/yannouuuu/Hemo/issues/new?template=new_service.yml) et demander son ajout.
 
 ### 3. Exécuter hors-ligne sur les fixtures synthétiques
 
@@ -162,7 +165,7 @@ blood run hemo.cli.main -- moodle contents --course 101 --lang fr
 | Commande | Description |
 |---|---|
 | `demo` | Démo combinée ScoDoc + Moodle + ENT + Izly + CROUS avec statistiques de cache |
-| `universities [query]` | Liste ou filtre les universités intégrées (`lille`, etc.) en JSON |
+| `discover <domaine\|email> [--live]` | Auto-découvre Moodle, ENT, ScoDoc, CROUS et Izly et renvoie un lien d'issue GitHub pour les portails non supportés |
 | `scodoc probe [--live --url ...]` | Découvre l'URL SSO/CAS Passerelle sans identifiant |
 | `scodoc init` | Charge la configuration Passerelle, les semestres et le dernier relevé |
 | `scodoc semesters` | Liste normalisée des semestres |
@@ -192,12 +195,12 @@ blood run hemo.cli.main -- moodle contents --course 101 --lang fr
 | `izly otp` | Code OTP QR de paiement HMAC-SHA1 hors-ligne et compteur suivant |
 | `izly login` / `tokenize` / `refresh` | Connexion/activation SOAP en 2 étapes et rafraîchissement `LogonLight` |
 | `crous regions` | Liste les 26 flux régionaux CROUS (`feeds.json`) |
-| `crous restaurants [--region <slug> \| -u <id>]` | Catalogue complet des restos U (20 champs + menus embarqués) |
+| `crous restaurants [--region <slug> \| -p <fichier>]` | Catalogue complet des restos U (20 champs + menus embarqués) |
 | `crous restaurant --restaurant <id>` | Détail complet d'un restaurant CROUS |
 | `crous menus [--restaurant <id>]` | Menus quotidiens XML structurés et avis de fermeture (`menu2014.xml`) |
-| `crous news [--region <slug> \| -u <id>]` | Actualités régionales CROUS (`actu.xml`) |
+| `crous news [--region <slug> \| -p <fichier>]` | Actualités régionales CROUS (`actu.xml`) |
 
-**Options globales :** `--live`, `--json` (automatique en pipe), `-u` / `--university <id>` (ou `HEMO_UNIVERSITY`), `--unit <id>` (ou `HEMO_SCODOC_UNIT`), `--url <url_base>`, `--provider <auto|typo3>` (ou `HEMO_ENT_PROVIDER`), `--region <slug>` (ou `HEMO_CROUS_REGION`), `--restaurant <id>` (ou `HEMO_CROUS_RESTAURANT`), `--lang <en|fr>` (ou `HEMO_LANG`), `--fixtures <dir>`, `--logs`, `--compact`, `-h` / `--help`.
+**Options globales :** `--live`, `--json` (automatique en pipe), `-p` / `--profile <campus.json>` (ou `HEMO_PROFILE`), `--url <url_base>`, `--moodle-url` / `--ent-url` / `--scodoc-url <url>`, `--provider <auto|typo3>` (ou `HEMO_ENT_PROVIDER`), `--region <slug>` (ou `HEMO_CROUS_REGION`), `--restaurant <id>` (ou `HEMO_CROUS_RESTAURANT`), `--lang <en|fr>` (ou `HEMO_LANG`), `--fixtures <dir>`, `--logs`, `--compact`, `-h` / `--help`.
 
 </details>
 
@@ -215,7 +218,7 @@ blood run hemo.cli.main -- moodle contents --course 101 --lang fr
 | Documentation `hemo-ent` | [packages/hemo-ent/README.fr.md](packages/hemo-ent/README.fr.md) · [EN](packages/hemo-ent/README.md) |
 | Documentation `hemo-izly` | [packages/hemo-izly/README.fr.md](packages/hemo-izly/README.fr.md) · [EN](packages/hemo-izly/README.md) |
 | Documentation `hemo-crous` | [packages/hemo-crous/README.fr.md](packages/hemo-crous/README.fr.md) · [EN](packages/hemo-crous/README.md) |
-| Documentation `hemo-directory` | [packages/hemo-directory/README.fr.md](packages/hemo-directory/README.fr.md) · [EN](packages/hemo-directory/README.md) |
+| Documentation `hemo-discover` | [packages/hemo-discover/README.fr.md](packages/hemo-discover/README.fr.md) · [EN](packages/hemo-discover/README.md) |
 | Guide de contribution | [CONTRIBUTING.fr.md](CONTRIBUTING.fr.md) · [EN](CONTRIBUTING.md) |
 | Guide pour agents IA (EN) | [AGENT.md](AGENT.md) |
 

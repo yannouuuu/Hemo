@@ -1,0 +1,297 @@
+/// Effect-driven universal campus auto-discovery (`hemo.discover`).
+/// Probes Moodle, ENT, ScoDoc, CROUS, and national Izly endpoints dynamically
+/// for any university domain or email, and collects structured GitHub issue
+/// feedback whenever a service or portal engine is not yet supported.
+namespace hemo.discover
+
+/// Auto-discovers all supported Hemo services for `raw_input` (domain, email,
+/// or URL) using only unauthenticated public endpoints.
+pub fn discover_campus(
+    raw_input: str,
+    options: Options,
+) -> CampusProfile needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let domain = normalize_domain(raw_input)?
+    let locale = hemo.core.I18n.locale()
+    let unsupported: Vec<SupportRequest> = []
+
+    let moodle = probe_moodle(domain, options.moodle_url, locale, mut unsupported)
+    let ent = probe_ent(domain, options.ent_url, locale, mut unsupported)
+    let scodoc = probe_scodoc(domain, options.scodoc_url, locale, mut unsupported)
+    let crous = probe_crous(domain, options.crous_base_url, locale, mut unsupported)
+
+    CampusProfile {
+        domain,
+        moodle,
+        ent,
+        scodoc,
+        crous,
+        izly: IzlyDiscovery {},
+        unsupported,
+        issue_template_url: NEW_SERVICE_ISSUE_URL,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Per-service unauthenticated probes
+// ---------------------------------------------------------------------------
+
+priv fn probe_moodle(
+    domain: str,
+    override_url: str,
+    locale: hemo.core.Locale,
+    mut unsupported: Vec<SupportRequest>,
+) -> Option<MoodleDiscovery> needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} {
+    for base_url in moodle_candidates(domain, override_url) {
+        let cfg = hemo.moodle.Config { base_url: base_url.clone() }
+        let res = try hemo.moodle.get_public_config(cfg)
+        if res is .Ok(pub_cfg) {
+            let canonical = if !pub_cfg.wwwroot.is_empty() { pub_cfg.wwwroot } else { base_url.clone() }
+            return .Some(MoodleDiscovery {
+                base_url: canonical,
+                site_name: pub_cfg.site_name,
+                lang: pub_cfg.lang,
+                enable_webservices: pub_cfg.enable_webservices,
+                enable_mobile_webservice: pub_cfg.enable_mobile_webservice,
+                cas_login_url: pub_cfg.cas_login_url,
+            })
+        }
+    }
+    unsupported.push(make_not_detected_request("moodle", domain, locale))
+    .None
+}
+
+priv fn probe_ent(
+    domain: str,
+    override_url: str,
+    locale: hemo.core.Locale,
+    mut unsupported: Vec<SupportRequest>,
+) -> Option<EntDiscovery> needs {
+    hemo.core.Http,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} {
+    let first_unsupported_url: Option<str> = .None
+    let first_unsupported_title: str = ""
+
+    for base_url in ent_candidates(domain, override_url) {
+        let probe_url = "${base_url}/"
+        hemo.core.log_info(.LogServiceFetch, probe_url)
+        let res = try hemo.core.send_with_retry(hemo.core.HttpRequest.get(probe_url))
+        let resp = match res {
+            .Ok(r) => r
+            .Err(err) => {
+                if first_unsupported_url.is_none()
+                    && (err.kind is .AuthExpired || (err.kind is .HttpStatus && err.status == 403))
+                {
+                    first_unsupported_url = .Some(base_url.clone())
+                }
+                continue
+            }
+        }
+        if resp.status < 200 || resp.status >= 400 {
+            continue
+        }
+        if hemo.ent.inspect_portal_html(base_url, resp.body) is .Some(info) {
+            return .Some(EntDiscovery {
+                base_url: base_url.clone(),
+                provider: info.provider,
+                capabilities: info.capabilities,
+                title: info.title,
+                login_url: info.login_url,
+            })
+        }
+        if first_unsupported_url.is_none() {
+            let reported = pick_reported_portal_url(base_url, resp.final_url)
+            first_unsupported_url = .Some(reported)
+            first_unsupported_title = extract_html_title(resp.body)
+        }
+    }
+
+    if first_unsupported_url is .Some(detected) {
+        unsupported.push(make_unsupported_ent_request(domain, detected, first_unsupported_title, locale))
+    } else {
+        unsupported.push(make_not_detected_request("ent", domain, locale))
+    }
+    .None
+}
+
+priv fn probe_scodoc(
+    domain: str,
+    override_url: str,
+    locale: hemo.core.Locale,
+    mut unsupported: Vec<SupportRequest>,
+) -> Option<ScodocDiscovery> needs {
+    hemo.core.Http,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} {
+    for base_url in scodoc_candidates(domain, override_url) {
+        let cfg = hemo.scodoc.Config { base_url: base_url.clone() }
+        let url = hemo.scodoc.first_connection_url(cfg)
+        hemo.core.log_info(.LogServiceFetch, url)
+        let req = hemo.core.HttpRequest.post(url, "")
+            .with_header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+        let res = try hemo.core.send_with_retry(req)
+        let .Ok(resp) = res else {
+            continue
+        }
+        if resp.status < 200 || resp.status >= 400 {
+            continue
+        }
+        if hemo.scodoc.extract_auth_redirect(resp.body) is .Some(target) {
+            let resolved = hemo.scodoc.resolve_auth_redirect_url(base_url, target)
+            return .Some(ScodocDiscovery {
+                base_url: base_url.clone(),
+                auth_redirect_url: .Some(resolved),
+            })
+        }
+        if is_valid_scodoc_init_payload(resp.body) {
+            return .Some(ScodocDiscovery {
+                base_url: base_url.clone(),
+                auth_redirect_url: .None,
+            })
+        }
+    }
+    unsupported.push(make_not_detected_request("scodoc", domain, locale))
+    .None
+}
+
+priv fn probe_crous(
+    domain: str,
+    crous_base_url: str,
+    locale: hemo.core.Locale,
+    mut unsupported: Vec<SupportRequest>,
+) -> Option<CrousDiscovery> needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} {
+    let cfg = hemo.crous.Config { base_url: crous_base_url.clone() }
+    let res = try hemo.crous.list_regions(cfg)
+    if res is .Ok(regions) {
+        if match_crous_region(domain, regions) is .Some(matched) {
+            return .Some(CrousDiscovery {
+                region_slug: matched.slug,
+                region_name: matched.name,
+                feed_url: matched.feed_url,
+            })
+        }
+    }
+    unsupported.push(make_not_detected_request("crous", domain, locale))
+    .None
+}
+
+// ---------------------------------------------------------------------------
+// Validation & localized feedback builders
+// ---------------------------------------------------------------------------
+
+priv fn is_valid_scodoc_init_payload(raw_body: str) -> bool {
+    let parsed = try hemo.scodoc.parse_initial_session(raw_body)
+    let .Ok(session) = parsed else { return false }
+    !session.semesters.is_empty()
+        || !session.config.passerelle_version.is_empty()
+        || !session.session_nip.is_empty()
+}
+
+priv fn pick_reported_portal_url(candidate: str, final_url: str) -> str {
+    if final_url.is_empty() {
+        return candidate.clone()
+    }
+    if extract_url_host(candidate) == extract_url_host(final_url) {
+        final_url.clone()
+    } else {
+        // When the portal redirected to an external SSO host (e.g. CAS), report
+        // the public ENT host rather than a login redirect URL.
+        candidate.clone()
+    }
+}
+
+priv fn make_unsupported_ent_request(
+    domain: str,
+    detected_url: str,
+    detected_title: str,
+    locale: hemo.core.Locale,
+) -> SupportRequest {
+    let issue_url = build_issue_url("ent", domain, .Some(detected_url.clone()))
+    let message = match locale {
+        .En => "ENT portal at ${detected_url} is not yet supported by Hemo — please open a GitHub issue to request support for this portal engine: ${issue_url}"
+        .Fr => "Le portail ENT (${detected_url}) n'est pas encore pris en charge par Hemo — ouvrez une issue sur GitHub pour demander l'ajout de ce moteur : ${issue_url}"
+    }
+    SupportRequest {
+        service: "ent",
+        reason: .UnsupportedEngine,
+        detected_url: .Some(detected_url.clone()),
+        detected_title: detected_title.clone(),
+        message,
+        issue_url,
+    }
+}
+
+priv fn make_not_detected_request(
+    service: str,
+    domain: str,
+    locale: hemo.core.Locale,
+) -> SupportRequest {
+    let issue_url = build_issue_url(service, domain, .None)
+    let message = match locale {
+        .En => not_detected_message_en(service, domain, issue_url)
+        .Fr => not_detected_message_fr(service, domain, issue_url)
+    }
+    SupportRequest {
+        service: service.clone(),
+        reason: .NotDetected,
+        detected_url: .None,
+        detected_title: "",
+        message,
+        issue_url,
+    }
+}
+
+priv fn not_detected_message_en(service: str, domain: str, issue_url: str) -> str {
+    if service == "ent" {
+        "No supported ENT portal was detected for ${domain} (pass --ent-url <url> or open a GitHub issue to request support: ${issue_url})"
+    } else if service == "moodle" {
+        "No Moodle instance was detected for ${domain} (pass --moodle-url <url> if hosted on a custom subdomain, or open a GitHub issue: ${issue_url})"
+    } else if service == "scodoc" {
+        "No ScoDoc instance was detected for ${domain} (IUTs often use campus-specific subdomains — pass --scodoc-url <url>, or open a GitHub issue: ${issue_url})"
+    } else if service == "crous" {
+        "No CROUS region matched ${domain} automatically (run 'hemo crous regions --live' and pass --region <slug>, or open a GitHub issue: ${issue_url})"
+    } else {
+        "Service '${service}' is not yet supported for ${domain} — open a GitHub issue to request support: ${issue_url}"
+    }
+}
+
+priv fn not_detected_message_fr(service: str, domain: str, issue_url: str) -> str {
+    if service == "ent" {
+        "Aucun portail ENT pris en charge n'a été détecté pour ${domain} (passez --ent-url <url> ou ouvrez une issue sur GitHub pour demander son ajout : ${issue_url})"
+    } else if service == "moodle" {
+        "Aucune instance Moodle n'a été détectée pour ${domain} (passez --moodle-url <url> en cas de sous-domaine personnalisé, ou ouvrez une issue sur GitHub : ${issue_url})"
+    } else if service == "scodoc" {
+        "Aucune instance ScoDoc n'a été détectée pour ${domain} (les IUT utilisent souvent un sous-domaine dédié — passez --scodoc-url <url>, ou ouvrez une issue sur GitHub : ${issue_url})"
+    } else if service == "crous" {
+        "Aucune région CROUS n'a été associée automatiquement à ${domain} (lancez 'hemo crous regions --live' et passez --region <slug>, ou ouvrez une issue sur GitHub : ${issue_url})"
+    } else {
+        "Le service '${service}' n'est pas encore pris en charge pour ${domain} — ouvrez une issue sur GitHub pour demander son ajout : ${issue_url}"
+    }
+}

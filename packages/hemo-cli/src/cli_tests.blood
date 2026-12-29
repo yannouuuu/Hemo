@@ -1,9 +1,10 @@
 /// Unit and integration tests for `hemo-cli`, verifying generic routing,
-/// TTY vs piped `--json` formatting, deterministic exit codes, EN/FR
+/// TTY vs piped `--json` formatting, deterministic exit codes, `help_url` on
+/// unsupported errors, campus discovery, `--profile` loading, EN/FR
 /// localization, `MemFs` execution, and real repository fixtures.
 namespace hemo.cli
 
-test "parse_args resolves generic service routes, flags, and --json" {
+test "parse_args resolves generic service routes, discover, profile, and --json" {
     let opts = parse_args(
         ["scodoc", "bulletin", "--lang", "fr", "--semester", "142", "--logs", "--json"],
         .En,
@@ -24,14 +25,19 @@ test "parse_args resolves generic service routes, flags, and --json" {
     assert ent_opts.route == Route { service: "ent", action: "apps" }
     assert ent_opts.ent_provider == .Typo3Portal
 
-    let univ_opts = parse_args(["scodoc", "bulletin", "--live", "-u", "lille", "--unit", "iuta"], .En)?
-    assert univ_opts.route == Route { service: "scodoc", action: "bulletin" }
-    assert univ_opts.university == "lille"
-    assert univ_opts.unit == "iuta"
+    let profile_opts = parse_args(["scodoc", "bulletin", "--live", "-p", "/tmp/campus.json"], .En)?
+    assert profile_opts.route == Route { service: "scodoc", action: "bulletin" }
+    assert profile_opts.profile_path == "/tmp/campus.json"
 
-    let list_opts = parse_args(["universities", "lille", "--compact"], .En)?
-    assert list_opts.route.service == "universities"
-    assert list_opts.university == "lille"
+    let disc_opts = parse_args(
+        ["discover", "campus.example.edu", "--live", "--scodoc-url", "https://iut.campus.example.edu", "--json"],
+        .En,
+    )?
+    assert disc_opts.route.service == "discover"
+    assert disc_opts.discover_target == "campus.example.edu"
+    assert disc_opts.scodoc_url == "https://iut.campus.example.edu"
+    assert disc_opts.live
+    assert disc_opts.json_output
 
     let contents_opts = parse_args(["moodle", "contents", "--course", "202"], .En)?
     assert contents_opts.route == Route { service: "moodle", action: "contents" }
@@ -42,14 +48,14 @@ test "parse_args resolves generic service routes, flags, and --json" {
     assert izly_opts.route == Route { service: "izly", action: "balance" }
     assert izly_opts.json_output
 
-    let crous_opts = parse_args(["crous", "menus", "--live", "--region", "lille", "--restaurant", "811"], .En)?
+    let crous_opts = parse_args(["crous", "menus", "--live", "--region", "demo", "--restaurant", "811"], .En)?
     assert crous_opts.route == Route { service: "crous", action: "menus" }
-    assert crous_opts.crous_region == "lille"
+    assert crous_opts.crous_region == "demo"
     assert crous_opts.restaurant_id == 811
     assert crous_opts.restaurant_id_explicit
 }
 
-test "exit_code_for_error maps every ErrorKind deterministically" {
+test "exit_code_for_error and render_error_json populate help_url on Unsupported" {
     assert exit_code_for_error(hemo.core.Error.invalid_input(.ErrorInvalidArgument, "x")) == 2
     assert exit_code_for_error(hemo.core.Error.auth_required("x")) == 3
     assert exit_code_for_error(hemo.core.Error.auth_expired("x")) == 3
@@ -60,13 +66,27 @@ test "exit_code_for_error maps every ErrorKind deterministically" {
     assert exit_code_for_error(hemo.core.Error.parse("x")) == 5
     assert exit_code_for_error(hemo.core.Error.unsupported("x")) == 6
     assert exit_code_for_error(hemo.core.Error.fixture("x")) == 7
+
+    let unsup_json = render_error_json(.Fr, hemo.core.Error.unsupported("custom ENT"))
+    let unsup_cur = std.json.Cursor.new(unsup_json)
+    assert unsup_cur.field("exit_code")?.as_u64()? == 6
+    assert unsup_cur.field("kind")?.as_str()? == "Unsupported"
+    assert unsup_cur.field("message")?.as_str()?.contains("GitHub")
+    assert unsup_cur.field("help_url")?.as_str()? == hemo.discover.NEW_SERVICE_ISSUE_URL
+
+    let bad_json = render_error_json(.En, hemo.core.Error.invalid_input(.ErrorInvalidArgument, "bad"))
+    let bad_cur = std.json.Cursor.new(bad_json)
+    assert bad_cur.field("exit_code")?.as_u64()? == 2
+    assert bad_cur.field("help_url")?.kind()? is .Null
 }
 
 test "run_offline_cli enforces auto-compact JSON when piped and structured stderr errors" {
     provide { std.sys.Stdio.Capture, std.sys.MemFs } {
+        seed_minimal_memfs_fixtures()?
+
         // Piped stdout (non-TTY) automatically produces compact single-line JSON.
         std.sys.Stdio.Capture.set_tty(false)
-        let code = run_offline_cli(["universities", "lille"], .En)
+        let code = run_offline_cli(["discover", "demo.mock.local", "--fixtures", "/fx"], .En)
         assert code == 0
         let out = std.sys.Stdio.Capture.stdout_text()?
         assert std.sys.Stdio.Capture.stderr_text()?.is_empty()
@@ -74,18 +94,28 @@ test "run_offline_cli enforces auto-compact JSON when piped and structured stder
         let cur = std.json.Cursor.new(out)
         assert cur.field("ok")?.as_bool()? == true
         assert cur.field("schema_version")?.as_str()? == "1.0"
-        assert cur.field("data")?.index(0)?.field("id")?.as_str()? == "lille"
+        assert cur.field("service")?.as_str()? == "discover"
+        assert cur.field("data")?.field("domain")?.as_str()? == "demo.mock.local"
+
+        // Save the full CLI envelope directly to disk and load it back via --profile.
+        std.sys.write_text("/fx/campus.json", out)?
+        let loaded = load_profile_from_path("/fx/campus.json")?
+        assert loaded.domain == "demo.mock.local"
+        assert loaded.moodle_config()?.base_url == "https://moodle.mock.local"
+        assert loaded.ent_config()?.provider == .Typo3Portal
+        assert loaded.scodoc_config()?.base_url == "https://scodoc.demo.mock.local"
+        assert loaded.crous_region()? == "demo"
 
         // Interactive TTY pretty-prints unless --json is requested.
         std.sys.Stdio.Capture.clear_stdout()
         std.sys.Stdio.Capture.set_tty(true)
-        assert run_offline_cli(["universities", "lille"], .En) == 0
+        assert run_offline_cli(["discover", "demo.mock.local", "--fixtures", "/fx"], .En) == 0
         let pretty = std.sys.Stdio.Capture.stdout_text()?
         assert pretty.lines().len() > 5
 
         // Explicit --json forces compact single-line JSON even on a TTY.
         std.sys.Stdio.Capture.clear_stdout()
-        assert run_offline_cli(["universities", "lille", "--json"], .En) == 0
+        assert run_offline_cli(["discover", "demo.mock.local", "--fixtures", "/fx", "--json"], .En) == 0
         let forced = std.sys.Stdio.Capture.stdout_text()?
         assert forced.trim().lines().len() == 1
 
@@ -103,6 +133,7 @@ test "run_offline_cli enforces auto-compact JSON when piped and structured stder
         assert err_cur.field("exit_code")?.as_u64()? == 2
         assert err_cur.field("locale")?.as_str()? == "fr"
         assert err_cur.field("kind")?.as_str()? == "InvalidInput"
+        assert err_cur.field("help_url")?.kind()? is .Null
     }
 }
 
@@ -111,6 +142,8 @@ test "render_help builds service summary dynamically in EN and FR" {
         let text = render_help()
         assert text.contains("Usage: hemo")
         assert text.contains("--json")
+        assert text.contains("discover <domain|email>")
+        assert text.contains("-p/--profile <campus.json>")
         assert text.contains("scodoc <probe|init|semesters|bulletin|absences|histograms>")
         assert text.contains("moodle <public-config|site-info|courses|contents|assignments|files|announcements>")
         assert text.contains("ent <probe|dashboard|apps|news|courses|tasks|bookmarks|spaces|preferences>")
@@ -121,44 +154,13 @@ test "render_help builds service summary dynamically in EN and FR" {
         let text = render_help()
         assert text.contains("Utilisation : hemo")
         assert text.contains("--json")
+        assert text.contains("discover <domain|email>")
     }
 }
 
 test "execute demo works fully offline against MemFs and produces valid JSON" {
     provide { std.sys.MemFs } {
-        std.sys.Fs.make_dir_all("/fx/scodoc")?
-        std.sys.Fs.make_dir_all("/fx/moodle")?
-        std.sys.Fs.make_dir_all("/fx/ent/typo3")?
-        std.sys.Fs.make_dir_all("/fx/izly")?
-        std.sys.Fs.make_dir_all("/fx/crous")?
-        std.sys.write_text("/fx/scodoc/init.json", r#"{"auth":{"session":"20250042","statut":10},"config":{"name":"Camille","statut":10},"semestres":[{"formsemestre_id":142,"semestre_id":3,"titre":"S3","annee_scolaire":"2025-2026"}]}"#)?
-        std.sys.write_text("/fx/scodoc/semesters.json", r#"[{"formsemestre_id":142,"semestre_id":3,"titre":"S3","annee_scolaire":"2025-2026"}]"#)?
-        std.sys.write_text("/fx/scodoc/bulletin.json", r#"{"relevé":{"type":"BUT","publie":true,"etudiant":{"nom":"EXEMPLE","prenom":"Camille","code_nip":"20250042"},"semestre":{"numero":3,"notes":{"value":"15.0"},"rang":{"value":1,"total":20}},"ues":{},"ressources":{},"saes":{}},"absences":[]}"#)?
-        std.sys.write_text("/fx/scodoc/histograms.json", r#"{"semestre":{"n":20,"buckets":[0,0,0,0,0,0,0,0,0,0,1,2,3,4,4,3,2,1,0,0,0]},"ues":{},"ressources":{}}"#)?
-        std.sys.write_text("/fx/moodle/site_info.json", r#"{"userid":4201,"username":"student-demo-01","fullname":"Camille Exemple","sitename":"Demo","siteurl":"https://moodle.mock.local","lang":"fr","release":"4.5.2"}"#)?
-        std.sys.write_text("/fx/moodle/public_config.json", r#"[{"error":false,"data":{"wwwroot":"https://moodle.mock.local","sitename":"Demo","enablewebservices":1,"enablemobilewebservice":0,"lang":"fr","identityproviders":[]}}]"#)?
-        std.sys.write_text("/fx/moodle/courses.json", r#"[{"id":101,"shortname":"R3.01","fullname":"Web","categoryname":"S3","progress":80,"visible":1}]"#)?
-        std.sys.write_text("/fx/moodle/assignments.json", r#"{"courses":[{"id":101,"assignments":[]}]}"#)?
-        std.sys.write_text("/fx/moodle/contents.json", r#"[]"#)?
-        std.sys.write_text("/fx/moodle/announcements.json", r#"{"discussions":[]}"#)?
-        std.sys.write_text("/fx/ent/typo3/public.html", r#"<html><title>ENT</title><div class="ent-wrapper--nologin"><a href="/?tx_ul2fecas_pi1%5Bcmd%5D=CASLOG">Login</a></div></html>"#)?
-        std.sys.write_text("/fx/ent/typo3/dashboard.html", r#"<html><button id="dropdownConnexion"><strong>Camille Exemple</strong></button><div id="dashcontent-1" data-id="1" class="box dashboard__box" data-label="Apps"></div></html>"#)?
-        std.sys.write_text("/fx/ent/typo3/apps.html", r#"<html><ul class="applist__menu"></ul></html>"#)?
-        std.sys.write_text("/fx/ent/typo3/news.html", r#"<html><ul></ul></html>"#)?
-        std.sys.write_text("/fx/ent/typo3/courses.html", r#"<html><ul></ul></html>"#)?
-        std.sys.write_text("/fx/ent/typo3/spaces.html", r#"<html><div data-udashboard-token="tok"></div></html>"#)?
-        std.sys.write_text("/fx/ent/typo3/preferences.html", r#"<html><div data-udashboard-token="tok"></div></html>"#)?
-        std.sys.write_text("/fx/izly/login.xml", r#"<LogonResponse><LogonResult>&lt;LOGON&gt;&lt;SALT&gt;s&lt;/SALT&gt;&lt;UID&gt;1&lt;/UID&gt;&lt;/LOGON&gt;</LogonResult></LogonResponse>"#)?
-        std.sys.write_text("/fx/izly/balance.json", r#"{"IsSessionValidResult":{"UP":{"BAL":"14.80"}}}"#)?
-        std.sys.write_text("/fx/izly/tariff.json", r#"{"GetContactDetailsResult":{"Result":{"IzlyProfile":{"NumeroTarif":98,"CodeSociete":10}}}}"#)?
-        std.sys.write_text("/fx/izly/operations_payments.json", r#"{"GetHomePageOperationsResult":{"Result":[]}}"#)?
-        std.sys.write_text("/fx/izly/operations_topups.json", r#"{"GetHomePageOperationsResult":{"Result":[]}}"#)?
-        std.sys.write_text("/fx/izly/operations_transfers.json", r#"{"GetHomePageOperationsResult":{"Result":[]}}"#)?
-        std.sys.write_text("/fx/izly/refresh.json", r#"{"LogonLightResult":{"Result":{"SessionId":"s2","Tokens":{"AccessToken":"a2","RefreshToken":"r2"}}}}"#)?
-        std.sys.write_text("/fx/crous/feeds.json", r#"{"results":[{"id":10,"name":"FLUX DEMO","url":"http://crous.mock.local/feed/demo/externe/crous-demo.min.json","is_default":true}]}"#)?
-        std.sys.write_text("/fx/crous/restaurants.json", r#"{"restaurants":[{"id":811,"title":"Resto U Demo","type":"Restaurant","opening":"110,110,110,110,110,000,000","closing":"0","accessibility":true,"wifi":false,"payment":[{"name":"IZLY"}],"menus":[]}]}"#)?
-        std.sys.write_text("/fx/crous/menus.xml", r#"<listemenus><menu date="2027-01-05" restaurant="r811"><repas nom="midi"><plats nom="Plats"><plat><nom><![CDATA[Pasta]]></nom></plat></plats></repas></menu></listemenus>"#)?
-        std.sys.write_text("/fx/crous/news.xml", r#"<root><article id="a1" date="2026-12-10" image="" category="general" title="News"><![CDATA[Hello]]></article></root>"#)?
+        seed_minimal_memfs_fixtures()?
 
         let options = parse_args(["demo", "--lang", "fr", "--fixtures", "/fx", "--logs", "--json"], .En)?
         let output = execute(options)?
@@ -175,7 +177,7 @@ test "execute demo works fully offline against MemFs and produces valid JSON" {
     }
 }
 
-test "repository synthetic fixtures parse cleanly across scodoc, moodle, and ent commands" {
+test "repository synthetic fixtures parse cleanly across all services and discover" {
     provide { std.sys.SystemFs } {
         let demo_out = execute(parse_args(["demo", "--fixtures", "fixtures", "--json"], .En)?)?
         let demo_cur = std.json.Cursor.new(demo_out)
@@ -204,11 +206,20 @@ test "repository synthetic fixtures parse cleanly across scodoc, moodle, and ent
         let assign_out = execute(parse_args(["moodle", "assignments", "--lang", "fr", "--fixtures", "fixtures", "--json"], .En)?)?
         assert std.json.Cursor.new(assign_out).field("data")?.index(1)?.field("is_late")?.as_bool()? == true
 
-        let univ_out = execute(parse_args(["universities", "lille", "--json"], .En)?)?
-        let univ_cur = std.json.Cursor.new(univ_out)
-        assert univ_cur.field("service")?.as_str()? == "directory"
-        assert univ_cur.field("data")?.index(0)?.field("id")?.as_str()? == "lille"
-        assert univ_cur.field("data")?.index(0)?.field("ent")?.field("provider")?.as_str()? == "Typo3Portal"
+        let disc_ok = execute(parse_args(["discover", "demo.mock.local", "--fixtures", "fixtures", "--json"], .En)?)?
+        let disc_cur = std.json.Cursor.new(disc_ok)
+        assert disc_cur.field("service")?.as_str()? == "discover"
+        assert disc_cur.field("command")?.as_str()? == "campus"
+        assert disc_cur.field("data")?.field("domain")?.as_str()? == "demo.mock.local"
+        assert disc_cur.field("data")?.field("ent")?.field("provider")?.as_str()? == "Typo3Portal"
+        assert disc_cur.field("data")?.field("crous")?.field("region_slug")?.as_str()? == "demo"
+
+        let disc_unsup = execute(parse_args(["discover", "unknown.mock.local", "--lang", "fr", "--fixtures", "fixtures", "--json"], .En)?)?
+        let unsup_cur = std.json.Cursor.new(disc_unsup)
+        assert unsup_cur.field("data")?.field("ent")?.kind()? is .Null
+        assert unsup_cur.field("data")?.field("unsupported")?.index(1)?.field("service")?.as_str()? == "ent"
+        assert unsup_cur.field("data")?.field("unsupported")?.index(1)?.field("reason")?.as_str()? == "UnsupportedEngine"
+        assert unsup_cur.field("data")?.field("unsupported")?.index(1)?.field("issue_url")?.as_str()?.starts_with(hemo.discover.NEW_SERVICE_ISSUE_URL)
 
         let izly_summary = execute(parse_args(["izly", "summary", "--fixtures", "fixtures", "--json"], .En)?)?
         let iz_cur = std.json.Cursor.new(izly_summary)
@@ -237,4 +248,42 @@ test "repository synthetic fixtures parse cleanly across scodoc, moodle, and ent
         let crous_news = execute(parse_args(["crous", "news", "--fixtures", "fixtures", "--json"], .En)?)?
         assert std.json.Cursor.new(crous_news).field("data")?.index(0)?.field("id")?.as_str()? == "a1"
     }
+}
+
+priv fn seed_minimal_memfs_fixtures() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/fx/scodoc")?
+    std.sys.Fs.make_dir_all("/fx/moodle")?
+    std.sys.Fs.make_dir_all("/fx/ent/typo3")?
+    std.sys.Fs.make_dir_all("/fx/izly")?
+    std.sys.Fs.make_dir_all("/fx/crous")?
+    std.sys.Fs.make_dir_all("/fx/discover")?
+    std.sys.write_text("/fx/scodoc/init.json", r#"{"auth":{"session":"20250042","statut":10},"config":{"name":"Camille","statut":10},"semestres":[{"formsemestre_id":142,"semestre_id":3,"titre":"S3","annee_scolaire":"2025-2026"}]}"#)?
+    std.sys.write_text("/fx/scodoc/semesters.json", r#"[{"formsemestre_id":142,"semestre_id":3,"titre":"S3","annee_scolaire":"2025-2026"}]"#)?
+    std.sys.write_text("/fx/scodoc/bulletin.json", r#"{"relevé":{"type":"BUT","publie":true,"etudiant":{"nom":"EXEMPLE","prenom":"Camille","code_nip":"20250042"},"semestre":{"numero":3,"notes":{"value":"15.0"},"rang":{"value":1,"total":20}},"ues":{},"ressources":{},"saes":{}},"absences":[]}"#)?
+    std.sys.write_text("/fx/scodoc/histograms.json", r#"{"semestre":{"n":20,"buckets":[0,0,0,0,0,0,0,0,0,0,1,2,3,4,4,3,2,1,0,0,0]},"ues":{},"ressources":{}}"#)?
+    std.sys.write_text("/fx/moodle/site_info.json", r#"{"userid":4201,"username":"student-demo-01","fullname":"Camille Exemple","sitename":"Demo","siteurl":"https://moodle.mock.local","lang":"fr","release":"4.5.2"}"#)?
+    std.sys.write_text("/fx/moodle/public_config.json", r#"[{"error":false,"data":{"wwwroot":"https://moodle.mock.local","sitename":"Demo","enablewebservices":1,"enablemobilewebservice":0,"lang":"fr","identityproviders":[]}}]"#)?
+    std.sys.write_text("/fx/moodle/courses.json", r#"[{"id":101,"shortname":"R3.01","fullname":"Web","categoryname":"S3","progress":80,"visible":1}]"#)?
+    std.sys.write_text("/fx/moodle/assignments.json", r#"{"courses":[{"id":101,"assignments":[]}]}"#)?
+    std.sys.write_text("/fx/moodle/contents.json", r#"[]"#)?
+    std.sys.write_text("/fx/moodle/announcements.json", r#"{"discussions":[]}"#)?
+    std.sys.write_text("/fx/ent/typo3/public.html", r#"<html><title>ENT</title><div class="ent-wrapper--nologin"><a href="/?tx_ul2fecas_pi1%5Bcmd%5D=CASLOG">Login</a></div></html>"#)?
+    std.sys.write_text("/fx/ent/typo3/dashboard.html", r#"<html><button id="dropdownConnexion"><strong>Camille Exemple</strong></button><div id="dashcontent-1" data-id="1" class="box dashboard__box" data-label="Apps"></div></html>"#)?
+    std.sys.write_text("/fx/ent/typo3/apps.html", r#"<html><ul class="applist__menu"></ul></html>"#)?
+    std.sys.write_text("/fx/ent/typo3/news.html", r#"<html><ul></ul></html>"#)?
+    std.sys.write_text("/fx/ent/typo3/courses.html", r#"<html><ul></ul></html>"#)?
+    std.sys.write_text("/fx/ent/typo3/spaces.html", r#"<html><div data-udashboard-token="tok"></div></html>"#)?
+    std.sys.write_text("/fx/ent/typo3/preferences.html", r#"<html><div data-udashboard-token="tok"></div></html>"#)?
+    std.sys.write_text("/fx/izly/login.xml", r#"<LogonResponse><LogonResult>&lt;LOGON&gt;&lt;SALT&gt;s&lt;/SALT&gt;&lt;UID&gt;1&lt;/UID&gt;&lt;/LOGON&gt;</LogonResult></LogonResponse>"#)?
+    std.sys.write_text("/fx/izly/balance.json", r#"{"IsSessionValidResult":{"UP":{"BAL":"14.80"}}}"#)?
+    std.sys.write_text("/fx/izly/tariff.json", r#"{"GetContactDetailsResult":{"Result":{"IzlyProfile":{"NumeroTarif":98,"CodeSociete":10}}}}"#)?
+    std.sys.write_text("/fx/izly/operations_payments.json", r#"{"GetHomePageOperationsResult":{"Result":[]}}"#)?
+    std.sys.write_text("/fx/izly/operations_topups.json", r#"{"GetHomePageOperationsResult":{"Result":[]}}"#)?
+    std.sys.write_text("/fx/izly/operations_transfers.json", r#"{"GetHomePageOperationsResult":{"Result":[]}}"#)?
+    std.sys.write_text("/fx/izly/refresh.json", r#"{"LogonLightResult":{"Result":{"SessionId":"s2","Tokens":{"AccessToken":"a2","RefreshToken":"r2"}}}}"#)?
+    std.sys.write_text("/fx/crous/feeds.json", r#"{"results":[{"id":10,"name":"FLUX DEMO","url":"http://crous.mock.local/feed/demo/externe/crous-demo.min.json","is_default":true}]}"#)?
+    std.sys.write_text("/fx/crous/restaurants.json", r#"{"restaurants":[{"id":811,"title":"Resto U Demo","type":"Restaurant","opening":"110,110,110,110,110,000,000","closing":"0","accessibility":true,"wifi":false,"payment":[{"name":"IZLY"}],"menus":[]}]}"#)?
+    std.sys.write_text("/fx/crous/menus.xml", r#"<listemenus><menu date="2027-01-05" restaurant="r811"><repas nom="midi"><plats nom="Plats"><plat><nom><![CDATA[Pasta]]></nom></plat></plats></repas></menu></listemenus>"#)?
+    std.sys.write_text("/fx/crous/news.xml", r#"<root><article id="a1" date="2026-12-10" image="" category="general" title="News"><![CDATA[Hello]]></article></root>"#)?
+    std.sys.write_text("/fx/discover/unsupported_ent.html", r#"<html><head><title>Mon Portail (uPortal)</title></head><body><div id="portal-uportal">Login</div></body></html>"#)?
 }

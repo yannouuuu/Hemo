@@ -96,7 +96,7 @@ blood check && blood lint && blood test`} />
         <p class="docs-section__desc">
           {t().docs.queryLiveDesc1} <code class="docs-inline-code">--live</code> {t().docs.queryLiveDesc2}
         </p>
-        <CodeBlock code="blood run hemo.cli.main -- moodle public-config --live -u lille" />
+        <CodeBlock code="blood run hemo.cli.main -- discover example.edu --live --json > campus.json" />
       </section>
 
       <a href="/docs/architecture" class="docs-next">

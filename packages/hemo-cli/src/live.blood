@@ -23,6 +23,27 @@ priv fn execute_live(
     let (cookie_dir, cookie_file) = create_cookie_session_file()?
     defer cleanup_cookie_session(cookie_dir, cookie_file)
 
+    if options.route.service == "discover" {
+        // Discovery probes public HTTPS portals (Moodle, ENT, ScoDoc) plus the
+        // public HTTP-only CROUS regional index using fast probe timeouts and
+        // single-attempt retries so non-existent subdomains fail promptly.
+        let discover_http = http.ClientFetchConfig.default().with_allow_http(true)
+        return provide {
+            http.DnsLookup,
+            http.ClientFetch(discover_http),
+            http.Client.Cookies(jar),
+            http.Client.Decompress(16_777_216),
+            hemo.live.Http.LiveProbe(cookie_file),
+            hemo.live.Clock.Live,
+            hemo.core.Cache.Memory(),
+            hemo.live.Retry.Live(hemo.core.RetryPolicy { max_attempts: 1 }),
+            hemo.core.Logger.Memory(),
+            hemo.core.I18n.Catalog(options.locale),
+        } {
+            dispatch_service_live(options)?
+        }
+    }
+
     if options.route.service == "crous" {
         // CROUS Mobile v2 serves its public unauthenticated feeds over HTTP only;
         // keep HTTPS-only (`http.Client.Live`) for all authenticated services.
@@ -59,19 +80,44 @@ priv fn execute_live(
     }
 }
 
-/// Resolves an optional university preset from `-u/--university` or `HEMO_UNIVERSITY`.
-priv fn resolve_university_opt(
+/// Loads a `CampusProfile` from an explicit `-p / --profile <path>` flag if set.
+priv fn load_explicit_profile_opt(
     options: CliOptions,
-) -> Option<hemo.directory.University> needs { std.sys.Env } fails { hemo.core.Error } {
-    let raw = if !options.university.is_empty() {
-        options.university.clone()
-    } else {
-        std.sys.Env.var("HEMO_UNIVERSITY") ?? ""
-    }
-    if raw.is_empty() {
+) -> Option<hemo.discover.CampusProfile> needs { std.sys.Fs } fails { hemo.core.Error } {
+    if options.profile_path.trim().is_empty() {
         return .None
     }
-    .Some(hemo.directory.resolve(raw)?)
+    .Some(load_profile_from_path(options.profile_path.trim())?)
+}
+
+/// Loads a `CampusProfile` from the `HEMO_PROFILE` environment variable if set.
+priv fn load_env_profile_opt() -> Option<hemo.discover.CampusProfile> needs {
+    std.sys.Env,
+    std.sys.Fs,
+} fails { hemo.core.Error } {
+    let .Some(raw) = std.sys.Env.var("HEMO_PROFILE") else { return .None }
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    .Some(load_profile_from_path(trimmed)?)
+}
+
+/// Reads and parses a `CampusProfile` JSON file (accepting both bare
+/// `CampusProfile` JSON and `hemo discover --json` CLI envelopes).
+priv fn load_profile_from_path(
+    path: str,
+) -> hemo.discover.CampusProfile needs { std.sys.Fs } fails { hemo.core.Error } {
+    let raw = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => fail hemo.core.Error.invalid_input(
+            .ErrorInvalidArgument,
+            "cannot read profile '${path}'",
+        )
+        std.Malformed { .. } => fail hemo.core.Error.parse("profile '${path}' is not valid UTF-8")
+    }
+    hemo.discover.parse_profile_json(raw)?
 }
 
 priv fn create_cookie_session_file() -> (str, str) needs {

@@ -14,7 +14,7 @@ priv fn translate_fr(key: MessageKey) -> str {
         .ErrorInvalidLocale => "Langue non prise en charge ('en' ou 'fr' attendu)"
         .ErrorInvalidArgument => "Argument de commande invalide"
         .ErrorUnknownCommand => "Commande CLI inconnue"
-        .ErrorUnsupported => "Opération non prise en charge par ce fournisseur"
+        .ErrorUnsupported => "Ce service ou fournisseur n'est pas encore pris en charge — ouvrez une issue sur GitHub pour demander son ajout"
 
         .LogHttpRequest => "Envoi d'une requête HTTP via la couche d'effets"
         .LogHttpRetry => "Nouvelle tentative après une erreur HTTP transitoire"

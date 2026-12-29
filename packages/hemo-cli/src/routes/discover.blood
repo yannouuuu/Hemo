@@ -1,0 +1,100 @@
+/// Universal campus auto-discovery route adapter (`hemo discover <domain|email>`)
+/// supporting both offline synthetic mocks and live unauthenticated probing.
+namespace hemo.cli
+
+priv fn build_discover_mock_http(
+    options: CliOptions,
+) -> hemo.core.MockHttpTable needs { std.sys.Fs } fails { hemo.core.Error } {
+    let moodle_dir = std.path.join(options.fixtures_dir, "moodle")
+    let ent_dir = std.path.join(std.path.join(options.fixtures_dir, "ent"), "typo3")
+    let scodoc_dir = std.path.join(options.fixtures_dir, "scodoc")
+    let discover_dir = std.path.join(options.fixtures_dir, "discover")
+
+    let demo_moodle = hemo.moodle.Config { base_url: "https://moodle.demo.mock.local" }
+    let demo_scodoc = hemo.scodoc.Config { base_url: "https://scodoc.demo.mock.local" }
+
+    let table = hemo.core.load_mock_routes([
+        hemo.core.FixtureRoute {
+            url: hemo.moodle.public_config_url(demo_moodle),
+            path: std.path.join(moodle_dir, "public_config.json"),
+        },
+        hemo.core.FixtureRoute {
+            url: "https://ent.demo.mock.local/",
+            path: std.path.join(ent_dir, "public.html"),
+        },
+        hemo.core.FixtureRoute {
+            url: hemo.scodoc.first_connection_url(demo_scodoc),
+            path: std.path.join(scodoc_dir, "init.json"),
+        },
+    ])?
+
+    // Optional synthetic unsupported-ENT fixture for offline `unknown.mock.local` demo.
+    let unsupported_path = std.path.join(discover_dir, "unsupported_ent.html")
+    let has_unsupported = try {
+        std.sys.Fs.exists(unsupported_path)?
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if has_unsupported {
+        let html = hemo.core.load_fixture(unsupported_path)?
+        table.with_ok("https://ent.unknown.mock.local/", html)
+    } else {
+        table
+    }
+}
+
+priv fn dispatch_discover_mock(
+    options: CliOptions,
+    status_key: hemo.core.MessageKey,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let target = if options.discover_target.trim().is_empty() {
+        "demo.mock.local"
+    } else {
+        options.discover_target.clone()
+    }
+    let opts = hemo.discover.Options {
+        moodle_url: options.moodle_url.clone(),
+        ent_url: options.ent_url.clone(),
+        scodoc_url: options.scodoc_url.clone(),
+        crous_base_url: crous_mock_config().base_url,
+    }
+    let profile = hemo.discover.discover_campus(target, opts)?
+    format_envelope_with("discover", "campus", status_key, profile, options.include_logs, options.compact)
+}
+
+priv fn run_live_discover(
+    options: CliOptions,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let target = options.discover_target.trim()
+    if target.is_empty() {
+        fail hemo.core.Error.invalid_input(
+            .ErrorInvalidArgument,
+            "hemo discover <domain-or-email> --live requires a university domain or email",
+        )
+    }
+    let opts = hemo.discover.Options {
+        moodle_url: options.moodle_url.clone(),
+        ent_url: options.ent_url.clone(),
+        scodoc_url: options.scodoc_url.clone(),
+    }
+    let profile = hemo.discover.discover_campus(target, opts)?
+    format_envelope_with("discover", "campus", .CliLiveComplete, profile, options.include_logs, options.compact)
+}

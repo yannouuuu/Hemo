@@ -31,8 +31,8 @@ export const cliPages: DocPage[] = [
     blocks: [
       { type: 'heading', level: 2, text: 'Global commands', id: 'global' },
       { type: 'table', headers: ['Command', 'Description'], rows: [
-        ['demo', 'Combined ScoDoc + Moodle + ENT mock showcase with cache stats'],
-        ['universities [query]', 'List or search built-in university presets as JSON'],
+        ['demo', 'Combined ScoDoc + Moodle + ENT + Izly + CROUS mock showcase with cache stats'],
+        ['discover <domain|email> [--live]', 'Auto-discover Moodle, ENT, ScoDoc, CROUS & Izly endpoints and return localized GitHub issue links for unsupported portals'],
       ]},
       { type: 'heading', level: 2, text: 'ScoDoc commands', id: 'scodoc' },
       { type: 'table', headers: ['Command', 'Description'], rows: [
@@ -77,9 +77,9 @@ export const cliPages: DocPage[] = [
       { type: 'table', headers: ['Flag', 'Env Var', 'Description'], rows: [
         ['--live', '—', 'Run against live university servers instead of offline fixtures'],
         ['--json', '—', 'Force JSON output (auto-enabled when piped)'],
-        ['-u, --university <id>', 'HEMO_UNIVERSITY', 'University preset ID (e.g. lille)'],
-        ['--unit <id>', 'HEMO_SCODOC_UNIT', 'ScoDoc campus unit ID'],
-        ['--url <base_url>', '—', 'Direct service base URL (overrides preset)'],
+        ['-p, --profile <campus.json>', 'HEMO_PROFILE', 'Path to a saved `hemo discover` JSON profile'],
+        ['--moodle-url / --ent-url / --scodoc-url', '—', 'Optional explicit service URL override during `hemo discover`'],
+        ['--url <base_url>', '—', 'Direct service base URL (overrides profile)'],
         ['--provider <auto|typo3>', 'HEMO_ENT_PROVIDER', 'ENT portal engine'],
         ['--lang <en|fr>', 'HEMO_LANG', 'Output language'],
         ['--fixtures <dir>', '—', 'Custom fixtures directory'],
@@ -115,7 +115,7 @@ export const cliPages: DocPage[] = [
       { type: 'heading', level: 2, text: 'Success (stdout, exit 0)', id: 'success' },
       { type: 'code', lang: 'json', title: 'Success envelope', code: '{\n  "ok": true,\n  "schema_version": "1.0",\n  "service": "moodle",\n  "command": "courses",\n  "cache": { "hits": 3, "misses": 1 },\n  "data": { ... }\n}' },
       { type: 'heading', level: 2, text: 'Failure (stderr, exit 1..7)', id: 'failure' },
-      { type: 'code', lang: 'json', title: 'Error envelope', code: '{\n  "ok": false,\n  "schema_version": "1.0",\n  "exit_code": 3,\n  "locale": "en",\n  "kind": "AuthExpired",\n  "message_key": "ErrorAuthExpired",\n  "status": 401,\n  "detail": "CAS ticket validation failed",\n  "message": "Your session has expired. Please log in again."\n}' },
+      { type: 'code', lang: 'json', title: 'Error envelope', code: '{\n  "ok": false,\n  "schema_version": "1.0",\n  "exit_code": 6,\n  "locale": "en",\n  "kind": "Unsupported",\n  "message_key": "ErrorUnsupported",\n  "status": 0,\n  "detail": "unable to detect supported ENT engine",\n  "message": "This service or provider is not yet supported — open a GitHub issue to request support: unable to detect supported ENT engine",\n  "help_url": "https://github.com/yannouuuu/Hemo/issues/new?template=new_service.yml"\n}' },
       { type: 'paragraph', text: 'On failure, stdout remains empty. All error information is on stderr.' },
       { type: 'heading', level: 2, text: 'JSON Schemas', id: 'schemas' },
       { type: 'paragraph', text: 'Every module publishes a self-contained Draft 2020-12 JSON Schema. Generate typed models in any language with quicktype:' },
@@ -124,7 +124,9 @@ export const cliPages: DocPage[] = [
         'schema/scodoc.schema.json — ScoDoc types',
         'schema/moodle.schema.json — Moodle types',
         'schema/ent.schema.json — ENT types',
-        'schema/directory.schema.json — directory types',
+        'schema/izly.schema.json — Izly types',
+        'schema/crous.schema.json — CROUS types',
+        'schema/discover.schema.json — auto-discovery & CampusProfile types',
       ]},
       { type: 'code', lang: 'bash', title: 'Generate TypeScript types', code: 'npx quicktype -s schema schema/scodoc.schema.json -o scodoc.ts\nnpx quicktype -s schema schema/moodle.schema.json -o moodle.ts' },
     ],
@@ -139,7 +141,7 @@ export const cliPages: DocPage[] = [
       { type: 'table', headers: ['Code', 'ErrorKind', 'Meaning', 'Retry?'], rows: [
         ['0', '—', 'Success', '—'],
         ['1', 'IoError', 'Unexpected runtime or I/O error', 'Maybe'],
-        ['2', 'InvalidInput', 'Invalid arguments, unknown command or university', 'No — fix the input'],
+        ['2', 'InvalidInput', 'Invalid arguments or unknown command', 'No — fix the input'],
         ['3', 'AuthRequired / AuthExpired / AccessDenied / CasRejected', 'Authentication or authorization failure', 'Re-authenticate'],
         ['4', 'HttpTransport / HttpStatus', 'Network transport or upstream HTTP error', 'Yes — with backoff'],
         ['5', 'Parse', 'Upstream payload normalization error', 'No — upstream changed'],

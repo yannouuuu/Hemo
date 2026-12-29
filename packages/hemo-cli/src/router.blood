@@ -35,12 +35,12 @@ priv fn render_help() -> str needs { hemo.core.I18n } {
     let cmd_label = hemo.core.I18n.translate(.CliUsageCommands)
     let flags = hemo.core.I18n.translate(.CliUsageFlags)
     let services = build_commands_summary()
-    "${banner}\n${note}\n\n${header}\n${cmd_label}: ${services}\n${flags}  -u/--university <id>  --unit <id>  --provider <auto|typo3>  --semester <id>  --course <id>  --region <slug>  --restaurant <id>\n"
+    "${banner}\n${note}\n\n${header}\n${cmd_label}: ${services}\n${flags}  -p/--profile <campus.json>  --provider <auto|typo3>  --semester <id>  --course <id>  --region <slug>  --restaurant <id>  --moodle-url/--ent-url/--scodoc-url <url>\n"
 }
 
 priv fn build_commands_summary() -> str {
     let out = std.bytes.Bytes.new()
-    out.push_str("demo | universities [query]")
+    out.push_str("demo | discover <domain|email>")
     for spec in registered_services() {
         out.push_str(" | ")
         out.push_str(spec.name)
@@ -60,7 +60,13 @@ priv fn build_all_mock_http(
     let ent_table = build_ent_mock_http(options)?
     let izly_table = build_izly_mock_http(options)?
     let crous_table = build_crous_mock_http(options)?
-    scodoc_table.merge(move moodle_table).merge(move ent_table).merge(move izly_table).merge(move crous_table)
+    let discover_table = build_discover_mock_http(options)?
+    scodoc_table
+        .merge(move moodle_table)
+        .merge(move ent_table)
+        .merge(move izly_table)
+        .merge(move crous_table)
+        .merge(move discover_table)
 }
 
 /// Builds the synthetic offline auth table for all registered service routes.
@@ -86,6 +92,7 @@ priv fn dispatch_service_mock(
     hemo.core.LoggerControl,
 } fails { hemo.core.Error } {
     let svc = options.route.service
+    if svc == "discover" { return dispatch_discover_mock(options, .CliDemoComplete)? }
     if svc == "scodoc" { return dispatch_scodoc(scodoc_mock_config(), options, .CliDemoComplete)? }
     if svc == "moodle" { return dispatch_moodle(moodle_mock_config(), options, .CliDemoComplete)? }
     if svc == "ent" { return dispatch_ent(ent_mock_config(options.ent_provider), options, .CliDemoComplete)? }
@@ -99,6 +106,7 @@ priv fn dispatch_service_live(
     options: CliOptions,
 ) -> str needs {
     std.sys.Env,
+    std.sys.Fs,
     hemo.core.Http,
     hemo.core.Cache,
     hemo.core.Retry,
@@ -109,6 +117,7 @@ priv fn dispatch_service_live(
     hemo.core.LoggerControl,
 } fails { hemo.core.Error } {
     let svc = options.route.service
+    if svc == "discover" { return run_live_discover(options)? }
     if svc == "scodoc" { return run_live_scodoc(options)? }
     if svc == "moodle" { return run_live_moodle(options)? }
     if svc == "ent" { return run_live_ent(options)? }
