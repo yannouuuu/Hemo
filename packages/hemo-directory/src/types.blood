@@ -36,6 +36,7 @@ pub struct University {
     pub ent: Option<EntPreset> = .None
     pub moodle: Option<MoodlePreset> = .None
     pub scodoc_units: Vec<ScodocUnit> = []
+    pub crous_region: str = ""
 }
 
 /// Builds a ready-to-use `hemo.ent.Config` for this university.

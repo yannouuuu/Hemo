@@ -23,5 +23,6 @@ priv fn entry_lille() -> University {
                 base_url: "https://iuta-bulletin.univ-lille.fr",
             },
         ],
+        crous_region: "lille",
     }
 }
