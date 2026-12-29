@@ -1,0 +1,27 @@
+/// Pure `CampusProfile` JSON deserializer supporting both bare `CampusProfile`
+/// files and full `hemo discover --json` CLI output envelopes (`{"ok":true,"data":{...}}`).
+namespace hemo.discover
+
+@derive(std.Json)
+priv struct CliProfileEnvelope {
+    data: CampusProfile
+}
+
+/// Parses `raw_json` into a `CampusProfile`.
+/// Accepts either a full `hemo discover --json` stdout envelope (automatically
+/// unwrapping `.data`) or a standalone `CampusProfile` JSON object.
+pub fn parse_profile_json(raw_json: str) -> CampusProfile fails { hemo.core.Error } {
+    let trimmed = raw_json.trim()
+    if trimmed.is_empty() {
+        fail hemo.core.Error.parse("campus profile JSON is empty")
+    }
+    let wrapped = try std.json.decode<CliProfileEnvelope>(trimmed)
+    if wrapped is .Ok(env) {
+        return env.data
+    }
+    try {
+        std.json.decode<CampusProfile>(trimmed)?
+    } catch {
+        err => fail hemo.core.Error.parse("invalid campus profile JSON: ${err}")
+    }
+}

@@ -6,7 +6,7 @@ Workspace {
         "packages/hemo-ent",
         "packages/hemo-izly",
         "packages/hemo-crous",
-        "packages/hemo-directory",
+        "packages/hemo-discover",
         "packages/hemo-live",
         "packages/hemo-cli",
     ]

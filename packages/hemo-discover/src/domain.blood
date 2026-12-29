@@ -1,0 +1,409 @@
+/// Pure domain normalization, candidate URL generation, live CROUS region
+/// matching, HTML title extraction, and pre-filled GitHub issue URL helpers.
+namespace hemo.discover
+
+/// Normalizes a university domain, student email (`name@etu.example.edu`), or
+/// portal URL (`https://moodle.example.edu/login`) into a clean base domain.
+pub fn normalize_domain(raw: str) -> str fails { hemo.core.Error } {
+    let lower = to_ascii_lower(raw.trim())
+    if lower.is_empty() {
+        fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, "university domain or email is required")
+    }
+    let after_at = extract_after_last_at(lower)
+    let without_scheme = strip_scheme(after_at)
+    let host = cut_host_suffix(without_scheme)
+    let trimmed = strip_trailing_dots(host)
+    let domain = strip_common_subdomains(trimmed)
+    if !is_valid_domain(domain) {
+        fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, "invalid domain '${raw.trim()}'")
+    }
+    domain
+}
+
+/// Returns candidate Moodle base URLs to probe for `domain` (or `override_url`).
+pub fn moodle_candidates(domain: str, override_url: str) -> Vec<str> {
+    if !override_url.trim().is_empty() {
+        return [normalize_base_url(override_url)]
+    }
+    [
+        "https://moodle.${domain}",
+        "https://cours.${domain}",
+        "https://elearning.${domain}",
+    ]
+}
+
+/// Returns candidate ENT portal URLs to probe for `domain` (or `override_url`).
+pub fn ent_candidates(domain: str, override_url: str) -> Vec<str> {
+    if !override_url.trim().is_empty() {
+        return [normalize_base_url(override_url)]
+    }
+    [
+        "https://ent.${domain}",
+        "https://mon.${domain}",
+        "https://portail.${domain}",
+    ]
+}
+
+/// Returns candidate ScoDoc_Notes URLs to probe for `domain` (or `override_url`).
+pub fn scodoc_candidates(domain: str, override_url: str) -> Vec<str> {
+    if !override_url.trim().is_empty() {
+        return [normalize_base_url(override_url)]
+    }
+    [
+        "https://scodoc.${domain}",
+        "https://notes.${domain}",
+        "https://bulletin.${domain}",
+    ]
+}
+
+/// Dynamically matches `domain` against a live list of CROUS `Region` feeds
+/// without any hardcoded university-to-region table.
+pub fn match_crous_region(
+    domain: str,
+    regions: [hemo.crous.Region],
+) -> Option<hemo.crous.Region> {
+    let tokens = extract_domain_tokens(domain)
+    if tokens.is_empty() {
+        return .None
+    }
+    // Pass 1: exact match against any slug segment (e.g. `lille`, `lyon`, `bordeaux`, `marseille`).
+    for entry in regions {
+        if region_matches_exact(entry.slug, tokens) {
+            return .Some(entry.clone())
+        }
+    }
+    // Pass 2: prefix or substring match for abbreviated domains (e.g. `montp3` -> `montpellier`).
+    for entry in regions {
+        if region_matches_fuzzy(entry.slug, tokens) {
+            return .Some(entry.clone())
+        }
+    }
+    .None
+}
+
+/// Builds a pre-filled GitHub `new_service.yml` issue URL with RFC 3986
+/// percent-encoded query parameters (`title`, `university`, `service_url`).
+pub fn build_issue_url(
+    service: str,
+    domain: str,
+    detected_url: Option<str>,
+) -> str {
+    let title = "[Service] Add ${service} support for ${domain}"
+    let out = std.bytes.Bytes.new()
+    out.push_str(NEW_SERVICE_ISSUE_URL)
+    out.push_str("&title=")
+    push_percent_encoded(mut out, title)
+    out.push_str("&university=")
+    push_percent_encoded(mut out, domain)
+    if detected_url is .Some(url) && !url.is_empty() {
+        out.push_str("&service_url=")
+        push_percent_encoded(mut out, url)
+    }
+    out.to_str() ?? NEW_SERVICE_ISSUE_URL
+}
+
+/// Extracts and normalizes the `<title>...</title>` text from an HTML page.
+pub fn extract_html_title(html: str) -> str {
+    let lower = to_ascii_lower(html)
+    let start_tag = try {
+        lower.find("<title")?
+    } catch {
+        NotFound { .. } => return ""
+    }
+    let content_start = try {
+        lower.find_from(">", start_tag)? + 1
+    } catch {
+        NotFound { .. } => return ""
+    }
+    let end_tag = try {
+        lower.find_from("</title", content_start)?
+    } catch {
+        NotFound { .. } => return ""
+    }
+    if end_tag <= content_start || end_tag > html.len() {
+        return ""
+    }
+    let slice: view str = html[content_start..end_tag]
+    collapse_whitespace_capped(slice.to_owned(), 160)
+}
+
+/// Extracts the normalized lowercase host from an HTTP(S) URL for comparison.
+pub fn extract_url_host(url: str) -> str {
+    let lower = to_ascii_lower(url.trim())
+    let no_scheme = strip_scheme(lower)
+    cut_host_suffix(no_scheme)
+}
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+priv fn normalize_base_url(raw: str) -> str {
+    let trimmed = raw.trim()
+    let with_scheme = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed
+    } else {
+        "https://${trimmed}"
+    }
+    if with_scheme.ends_with("/") && with_scheme.len() > 8 {
+        let slice: view str = with_scheme[0..(with_scheme.len() - 1)]
+        slice.to_owned()
+    } else {
+        with_scheme
+    }
+}
+
+priv fn extract_after_last_at(s: str) -> str {
+    let found: Option<u64> = .None
+    for i in 0..s.len() {
+        if s.byte(i) == '@' {
+            found = .Some(i)
+        }
+    }
+    let .Some(idx) = found else { return s.clone() }
+    let slice: view str = s[(idx + 1)..s.len()]
+    slice.to_owned()
+}
+
+priv fn strip_scheme(s: str) -> str {
+    if s.starts_with("https://") {
+        let slice: view str = s[8..s.len()]
+        slice.to_owned()
+    } else if s.starts_with("http://") {
+        let slice: view str = s[7..s.len()]
+        slice.to_owned()
+    } else {
+        s.clone()
+    }
+}
+
+priv fn cut_host_suffix(s: str) -> str {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '/' || b == '?' || b == '#' || b == ':' {
+            let slice: view str = s[0..i]
+            return slice.to_owned()
+        }
+    }
+    s.clone()
+}
+
+priv fn strip_trailing_dots(s: str) -> str {
+    let end = s.len()
+    while end > 0 && s.byte(end - 1) == '.' {
+        end -= 1
+    }
+    let slice: view str = s[0..end]
+    slice.to_owned()
+}
+
+priv fn strip_common_subdomains(host: str) -> str {
+    let current = host.clone()
+    while true {
+        let dot = try {
+            current.find(".")?
+        } catch {
+            NotFound { .. } => break
+        }
+        let first_label: view str = current[0..dot]
+        let rest: view str = current[(dot + 1)..current.len()]
+        if is_strippable_prefix(first_label.to_owned()) && rest.to_owned().contains(".") {
+            current = rest.to_owned()
+        } else {
+            break
+        }
+    }
+    current
+}
+
+priv fn is_strippable_prefix(label: str) -> bool {
+    label == "www"
+        || label == "etu"
+        || label == "etudiant"
+        || label == "etudiants"
+        || label == "student"
+        || label == "students"
+        || label == "mail"
+        || label == "webmail"
+        || label == "moodle"
+        || label == "cours"
+        || label == "elearning"
+        || label == "ent"
+        || label == "mon"
+        || label == "portail"
+        || label == "scodoc"
+        || label == "notes"
+        || label == "bulletin"
+}
+
+priv fn is_valid_domain(domain: str) -> bool {
+    if domain.len() < 3 || !domain.contains(".") {
+        return false
+    }
+    if domain.starts_with(".") || domain.ends_with(".") || domain.contains("..") {
+        return false
+    }
+    for i in 0..domain.len() {
+        let b = domain.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '.'
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+priv fn extract_domain_tokens(domain: str) -> Vec<str> {
+    let lower = to_ascii_lower(domain)
+    let raw_parts = split_separators(lower)
+    let out: Vec<str> = []
+    for part in raw_parts {
+        let cleaned = strip_trailing_digits(part)
+        if cleaned.len() >= 3 && !is_generic_domain_token(cleaned) {
+            out.push(cleaned)
+        }
+    }
+    out
+}
+
+priv fn region_matches_exact(slug: str, tokens: [str]) -> bool {
+    let parts = split_separators(to_ascii_lower(slug))
+    for part in parts {
+        if part.len() < 3 {
+            continue
+        }
+        for tok in tokens {
+            if tok == part {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn region_matches_fuzzy(slug: str, tokens: [str]) -> bool {
+    let parts = split_separators(to_ascii_lower(slug))
+    for part in parts {
+        if part.len() < 5 {
+            continue
+        }
+        for tok in tokens {
+            if tok.len() >= 5 && (part.starts_with(tok) || tok.contains(part)) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn is_generic_domain_token(tok: str) -> bool {
+    tok == "edu"
+        || tok == "org"
+        || tok == "com"
+        || tok == "net"
+        || tok == "local"
+        || tok == "mock"
+        || tok == "univ"
+        || tok == "universite"
+        || tok == "university"
+        || tok == "campus"
+        || tok == "iut"
+        || tok == "etu"
+        || tok == "france"
+}
+
+priv fn split_separators(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '.' || b == '-' || b == '_' || b == ' ' {
+            if i > start {
+                let slice: view str = s[start..i]
+                out.push(slice.to_owned())
+            }
+            start = i + 1
+        }
+    }
+    if start < s.len() {
+        let slice: view str = s[start..s.len()]
+        out.push(slice.to_owned())
+    }
+    out
+}
+
+priv fn strip_trailing_digits(s: str) -> str {
+    let end = s.len()
+    while end > 0 {
+        let b = s.byte(end - 1)
+        if b >= '0' && b <= '9' {
+            end -= 1
+        } else {
+            break
+        }
+    }
+    let slice: view str = s[0..end]
+    slice.to_owned()
+}
+
+priv fn to_ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+priv fn push_percent_encoded(mut out: std.bytes.Bytes, s: str) {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if is_unreserved_uri_byte(b) {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex_upper((b >> 4) & 0x0f))
+            out.push_byte(hex_upper(b & 0x0f))
+        }
+    }
+}
+
+priv fn is_unreserved_uri_byte(b: u8) -> bool {
+    (b >= 'A' && b <= 'Z')
+        || (b >= 'a' && b <= 'z')
+        || (b >= '0' && b <= '9')
+        || b == '-'
+        || b == '_'
+        || b == '.'
+        || b == '~'
+}
+
+priv fn hex_upper(nibble: u8) -> u8 {
+    if nibble < 10 { '0' + nibble } else { 'A' + (nibble - 10) }
+}
+
+priv fn collapse_whitespace_capped(raw: str, max_bytes: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let prev_space = true
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        let is_ws = b == ' ' || b == '\n' || b == '\r' || b == '\t'
+        if is_ws {
+            if !prev_space && out.len() < max_bytes {
+                out.push_byte(' ')
+            }
+            prev_space = true
+        } else {
+            if out.len() >= max_bytes {
+                break
+            }
+            out.push_byte(b)
+            prev_space = false
+        }
+    }
+    (out.to_str() ?? "").trim()
+}
