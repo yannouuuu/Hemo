@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Body>
+    <LogonResponse xmlns="Service">
+      <LogonResult>&lt;LOGON&gt;&lt;ACCESS_TOKEN&gt;synthetic-izly-access-token&lt;/ACCESS_TOKEN&gt;&lt;REFRESH_TOKEN&gt;synthetic-izly-refresh-token&lt;/REFRESH_TOKEN&gt;&lt;SID&gt;synthetic-izly-sid-01&lt;/SID&gt;&lt;USER_ID&gt;900042&lt;/USER_ID&gt;&lt;FNAME&gt;Camille&lt;/FNAME&gt;&lt;LNAME&gt;Exemple&lt;/LNAME&gt;&lt;EMAIL&gt;camille.exemple@campus.mock.local&lt;/EMAIL&gt;&lt;UP&gt;14.80&lt;/UP&gt;&lt;SEED&gt;ZGVtby16ZXJ1LXNlZWQ=&lt;/SEED&gt;&lt;ALIAS&gt;camille.exemple@campus.mock.local&lt;/ALIAS&gt;&lt;/LOGON&gt;</LogonResult>
+    </LogonResponse>
+  </soap:Body>
+</soap:Envelope>

@@ -1,0 +1,10 @@
+{
+  "GetContactDetailsResult": {
+    "Result": {
+      "IzlyProfile": {
+        "NumeroTarif": 98,
+        "CodeSociete": 10
+      }
+    }
+  }
+}
