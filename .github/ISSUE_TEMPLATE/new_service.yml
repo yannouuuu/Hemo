@@ -1,41 +1,83 @@
-name: New Service Proposal
-description: Propose a new modular university service package (e.g., timetable, campus card, dining).
+name: Request / Add a University Service or ENT Engine
+description: Request support for an unsupported university service, ENT portal engine (uPortal, OpenENT, ...), timetable, or custom instance.
+title: "[Service] "
 labels: ["new-service", "enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Hemo aims to support **any** university instance without hardcoding campus presets.
+        If `hemo discover` reported an unsupported service or ENT portal engine (or you want a brand-new university service such as a timetable or library API), fill in the public details below.
+
+        > **Privacy:** Never paste real passwords, tokens, cookies, or personal student records — only public institutional URLs and anonymized payloads.
+  - type: dropdown
+    id: category
+    attributes:
+      label: Service Category
+      description: Which kind of university service or portal engine should be supported?
+      options:
+        - "ENT portal engine (uPortal / Esup, OpenENT, custom...)"
+        - "Timetable / Schedule (ADE, Celcat, Hyperplanning, ...)"
+        - "ScoDoc / Grades / Academic portal"
+        - "Moodle / LMS instance"
+        - "CROUS / Izly / Campus dining & card"
+        - "Other university service"
+    validations:
+      required: true
   - type: input
-    id: service_name
+    id: university
     attributes:
-      label: Proposed Package Name
-      placeholder: "e.g. hemo-timetable"
+      label: University / Institution & Domain
+      description: Institution name and primary domain (e.g. `u-bordeaux.fr`, `univ-lyon1.fr`).
+      placeholder: "e.g. Université Exemple — univ-exemple.fr"
+    validations:
+      required: true
+  - type: input
+    id: service_url
+    attributes:
+      label: Public Service URL
+      description: Public URL of the portal or endpoint (no auth tokens or query secrets).
+      placeholder: "e.g. https://ent.univ-exemple.fr"
+    validations:
+      required: true
+  - type: dropdown
+    id: auth_type
+    attributes:
+      label: Authentication Method
+      description: How do students sign in to this service?
+      options:
+        - "Apereo CAS (university SSO)"
+        - "Shibboleth / SAML / EduGAIN"
+        - "OAuth2 / OIDC"
+        - "API Token / Mobile WebService"
+        - "Public / Unauthenticated"
+        - "Unknown / Other"
     validations:
       required: true
   - type: textarea
-    id: domain
+    id: discover_output
     attributes:
-      label: University Service & Normalized Types
-      description: Which university system does this model, and what strict domain structs/enums should it expose?
-    validations:
-      required: true
+      label: "`hemo discover` Output (Optional)"
+      description: "Run `hemo discover <your-domain> --live --json` and paste the public discovery JSON here if available."
+      render: json
+      placeholder: |
+        {
+          "domain": "univ-exemple.fr",
+          "unsupported": [...]
+        }
   - type: textarea
-    id: effects
+    id: features
     attributes:
-      label: Required `hemo-core` Effects
-      description: Confirm whether existing `hemo-core` effects (`Http`, `Auth`, `Cache`, `Retry`, `Clock`, `Logger`, `I18n`) suffice, or describe any generic core extension needed.
-    validations:
-      required: true
-  - type: textarea
-    id: fixtures
-    attributes:
-      label: Synthetic Fixture Plan
-      description: List the anonymized JSON payloads planned for `fixtures/<service>/`.
+      label: Requested Data, Endpoints & Features
+      description: Which resources, actions, or normalized fields do you need (e.g. dashboard widgets, timetable events, courses, grades)?
     validations:
       required: true
   - type: checkboxes
-    id: rules
+    id: hygiene
     attributes:
-      label: Isolation & Hygiene Confirmation
+      label: Privacy & Isolation Confirmation
       options:
-        - label: Service package depends only on `hemo-core` with `caps: []` (reusing `hemo-live` for real HTTPS and `hemo-core` mocks for tests).
+        - label: "I confirm this issue contains **zero** real passwords, tokens, session cookies, or personal student data (only public institutional URLs / anonymized examples)."
           required: true
-        - label: Contains strictly anonymized fixtures (zero committed credentials/personal data) and full EN/FR localization.
+        - label: "I understand new service packages stay pure (`caps: []`, depending only on `hemo-core`) and new ENT engines are implemented as adapters inside `hemo-ent`."
           required: true
