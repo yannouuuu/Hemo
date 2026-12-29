@@ -38,6 +38,7 @@ test "resolved university produces ready-to-use ent, moodle, and scodoc configs"
 
     let explicit_scodoc = lille.scodoc_config("IUTA")?
     assert explicit_scodoc.base_url == "https://iuta-bulletin.univ-lille.fr"
+    assert lille.crous_region == "lille"
 
     let bad_unit = try lille.scodoc_config("nonexistent")
     assert bad_unit.is_err()

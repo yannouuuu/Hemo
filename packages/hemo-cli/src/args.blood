@@ -22,6 +22,9 @@ priv struct CliOptions {
     semester_id: str
     course_id: u64
     course_id_explicit: bool
+    crous_region: str
+    restaurant_id: u64
+    restaurant_id_explicit: bool
     include_logs: bool
     compact: bool
 }
@@ -38,6 +41,9 @@ priv struct ArgParseState {
     semester_id: str = ""
     course_id: u64 = 101
     course_id_explicit: bool = false
+    crous_region: str = ""
+    restaurant_id: u64 = 811
+    restaurant_id_explicit: bool = false
     include_logs: bool = false
     compact: bool = false
     show_help: bool = false
@@ -78,6 +84,9 @@ priv fn parse_args(
         semester_id: state.semester_id,
         course_id: state.course_id,
         course_id_explicit: state.course_id_explicit,
+        crous_region: state.crous_region,
+        restaurant_id: state.restaurant_id,
+        restaurant_id_explicit: state.restaurant_id_explicit,
         include_logs: state.include_logs,
         compact: state.compact || state.json_output,
     }
@@ -161,8 +170,13 @@ priv fn apply_value_flag(
     } else if flag == "--semester" {
         state.semester_id = next_value(args, index, flag)?
     } else if flag == "--course" {
-        state.course_id = parse_course_id(next_value(args, index, flag)?)?
+        state.course_id = parse_u64_flag(next_value(args, index, flag)?)?
         state.course_id_explicit = true
+    } else if flag == "--region" {
+        state.crous_region = next_value(args, index, flag)?
+    } else if flag == "--restaurant" {
+        state.restaurant_id = parse_u64_flag(next_value(args, index, flag)?)?
+        state.restaurant_id_explicit = true
     } else {
         fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, flag)
     }
@@ -177,7 +191,7 @@ priv fn next_value(args: Vec<str>, index: u64, flag: str) -> str fails { hemo.co
     args[next].clone()
 }
 
-priv fn parse_course_id(raw: str) -> u64 fails { hemo.core.Error } {
+priv fn parse_u64_flag(raw: str) -> u64 fails { hemo.core.Error } {
     try {
         std.num.parse_u64(raw)?
     } catch {

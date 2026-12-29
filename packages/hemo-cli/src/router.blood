@@ -16,6 +16,7 @@ priv fn registered_services() -> Vec<ServiceSpec> {
         ServiceSpec { name: "moodle", actions: "public-config|site-info|courses|contents|assignments|files|announcements" },
         ServiceSpec { name: "ent", actions: "probe|dashboard|apps|news|courses|tasks|bookmarks|spaces|preferences" },
         ServiceSpec { name: "izly", actions: "summary|balance|tariff|operations|otp|login|tokenize|refresh" },
+        ServiceSpec { name: "crous", actions: "regions|restaurants|restaurant|menus|news" },
     ]
 }
 
@@ -34,7 +35,7 @@ priv fn render_help() -> str needs { hemo.core.I18n } {
     let cmd_label = hemo.core.I18n.translate(.CliUsageCommands)
     let flags = hemo.core.I18n.translate(.CliUsageFlags)
     let services = build_commands_summary()
-    "${banner}\n${note}\n\n${header}\n${cmd_label}: ${services}\n${flags}  -u/--university <id>  --unit <id>  --provider <auto|typo3>  --semester <id>  --course <id>\n"
+    "${banner}\n${note}\n\n${header}\n${cmd_label}: ${services}\n${flags}  -u/--university <id>  --unit <id>  --provider <auto|typo3>  --semester <id>  --course <id>  --region <slug>  --restaurant <id>\n"
 }
 
 priv fn build_commands_summary() -> str {
@@ -58,7 +59,8 @@ priv fn build_all_mock_http(
     let moodle_table = build_moodle_mock_http(options)?
     let ent_table = build_ent_mock_http(options)?
     let izly_table = build_izly_mock_http(options)?
-    scodoc_table.merge(move moodle_table).merge(move ent_table).merge(move izly_table)
+    let crous_table = build_crous_mock_http(options)?
+    scodoc_table.merge(move moodle_table).merge(move ent_table).merge(move izly_table).merge(move crous_table)
 }
 
 /// Builds the synthetic offline auth table for all registered service routes.
@@ -88,6 +90,7 @@ priv fn dispatch_service_mock(
     if svc == "moodle" { return dispatch_moodle(moodle_mock_config(), options, .CliDemoComplete)? }
     if svc == "ent" { return dispatch_ent(ent_mock_config(options.ent_provider), options, .CliDemoComplete)? }
     if svc == "izly" { return dispatch_izly_mock(options, .CliDemoComplete)? }
+    if svc == "crous" { return dispatch_crous_mock(options, .CliDemoComplete)? }
     fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, svc)
 }
 
@@ -110,5 +113,6 @@ priv fn dispatch_service_live(
     if svc == "moodle" { return run_live_moodle(options)? }
     if svc == "ent" { return run_live_ent(options)? }
     if svc == "izly" { return run_live_izly(options)? }
+    if svc == "crous" { return run_live_crous(options)? }
     fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, svc)
 }

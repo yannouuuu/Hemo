@@ -1,0 +1,174 @@
+/// Public effect-driven CROUS Mobile v2 client (`hemo.crous`).
+/// All CROUS feeds are unauthenticated, requiring only `Http`, `Cache`,
+/// `Retry`, `Clock`, `Logger`, and `I18n` (no `Auth` effect needed).
+namespace hemo.crous
+
+/// Returns the national CROUS regional index URL (`feeds.json`).
+pub fn regions_url(config: Config) -> str {
+    "${strip_trailing_slash(config.base_url)}/feeds.json"
+}
+
+/// Returns the regional restaurants & inline menus URL (`crous-<region>.min.json`).
+pub fn restaurants_url(config: Config, region_slug: str) -> str {
+    let slug = region_slug.trim()
+    "${strip_trailing_slash(config.base_url)}/${slug}/externe/crous-${slug}.min.json"
+}
+
+/// Returns the regional structured XML menus URL (`menu2014.xml`).
+pub fn menus_url(config: Config, region_slug: str) -> str {
+    let slug = region_slug.trim()
+    "${strip_trailing_slash(config.base_url)}/${slug}/externe/menu2014.xml"
+}
+
+/// Returns the regional CROUS news feed URL (`actu.xml`).
+pub fn news_url(config: Config, region_slug: str) -> str {
+    let slug = region_slug.trim()
+    "${strip_trailing_slash(config.base_url)}/${slug}/externe/actu.xml"
+}
+
+/// Lists all regional CROUS feeds across France, sorted alphabetically.
+pub fn list_regions(
+    config: Config,
+) -> Vec<Region> needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let key = "crous:regions:${config.base_url}"
+    let raw = fetch_public_cached(key, regions_url(config), config.cache_ttl_ms)?
+    let regions = parse_regions(raw)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    regions
+}
+
+/// Lists all restaurants, cafeterias, and brasseries in `region_slug` with full
+/// metadata and inline menus.
+pub fn list_restaurants(
+    config: Config,
+    region_slug: str,
+) -> Vec<Restaurant> needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let slug = require_region_slug(region_slug)?
+    let key = "crous:restaurants:${config.base_url}:${slug}"
+    let raw = fetch_public_cached(key, restaurants_url(config, slug), config.cache_ttl_ms)?
+    let restos = parse_restaurants(raw)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    restos
+}
+
+/// Finds a single CROUS restaurant by numeric `restaurant_id` within `region_slug`.
+pub fn get_restaurant(
+    config: Config,
+    region_slug: str,
+    restaurant_id: u64,
+) -> Restaurant needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    for resto in list_restaurants(config, region_slug)? {
+        if resto.id == restaurant_id {
+            return resto.clone()
+        }
+    }
+    fail hemo.core.Error.invalid_input(
+        .ErrorInvalidArgument,
+        "CROUS restaurant ${restaurant_id} not found in region '${region_slug}'",
+    )
+}
+
+/// Fetches daily menus from `menu2014.xml` for `region_slug`, optionally
+/// filtered to one `restaurant_id`, sorted chronologically.
+pub fn list_menus(
+    config: Config,
+    region_slug: str,
+    restaurant_id: Option<u64>,
+) -> Vec<DailyMenu> needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let slug = require_region_slug(region_slug)?
+    let key = "crous:menus:${config.base_url}:${slug}"
+    let raw = fetch_public_cached(key, menus_url(config, slug), config.cache_ttl_ms)?
+    let menus = parse_menus_xml(raw, restaurant_id)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    menus
+}
+
+/// Fetches regional CROUS news articles from `actu.xml`.
+pub fn list_news(
+    config: Config,
+    region_slug: str,
+) -> Vec<NewsArticle> needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let slug = require_region_slug(region_slug)?
+    let key = "crous:news:${config.base_url}:${slug}"
+    let raw = fetch_public_cached(key, news_url(config, slug), config.cache_ttl_ms)?
+    let articles = parse_news_xml(raw)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    articles
+}
+
+priv fn fetch_public_cached(
+    cache_key: str,
+    url: str,
+    ttl_ms: u64,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let now = hemo.core.Clock.now_ms()
+    if hemo.core.Cache.get(cache_key) is .Some(entry) && !entry.is_expired(now) {
+        hemo.core.log_info(.LogCacheHit, cache_key)
+        return entry.value
+    }
+    hemo.core.log_info(.LogCacheMiss, cache_key)
+    hemo.core.log_info(.LogServiceFetch, url)
+    let body = hemo.core.send_with_retry(hemo.core.HttpRequest.get(url))?.body
+    hemo.core.Cache.put(cache_key, body, ttl_ms)
+    hemo.core.log_info(.LogCacheStore, cache_key)
+    body
+}
+
+priv fn require_region_slug(raw: str) -> str fails { hemo.core.Error } {
+    let slug = raw.trim()
+    if slug.is_empty() {
+        fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, "CROUS region slug is required")
+    }
+    slug
+}
+
+priv fn strip_trailing_slash(url: str) -> str {
+    if url.ends_with("/") && url.len() > 1 {
+        let slice: view str = url[0..(url.len() - 1)]
+        slice.to_owned()
+    } else {
+        url.clone()
+    }
+}

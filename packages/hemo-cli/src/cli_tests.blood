@@ -41,6 +41,12 @@ test "parse_args resolves generic service routes, flags, and --json" {
     let izly_opts = parse_args(["izly", "balance", "--json"], .En)?
     assert izly_opts.route == Route { service: "izly", action: "balance" }
     assert izly_opts.json_output
+
+    let crous_opts = parse_args(["crous", "menus", "--live", "--region", "lille", "--restaurant", "811"], .En)?
+    assert crous_opts.route == Route { service: "crous", action: "menus" }
+    assert crous_opts.crous_region == "lille"
+    assert crous_opts.restaurant_id == 811
+    assert crous_opts.restaurant_id_explicit
 }
 
 test "exit_code_for_error maps every ErrorKind deterministically" {
@@ -109,6 +115,7 @@ test "render_help builds service summary dynamically in EN and FR" {
         assert text.contains("moodle <public-config|site-info|courses|contents|assignments|files|announcements>")
         assert text.contains("ent <probe|dashboard|apps|news|courses|tasks|bookmarks|spaces|preferences>")
         assert text.contains("izly <summary|balance|tariff|operations|otp|login|tokenize|refresh>")
+        assert text.contains("crous <regions|restaurants|restaurant|menus|news>")
     }
     provide { hemo.core.I18n.Catalog(.Fr) } {
         let text = render_help()
@@ -123,6 +130,7 @@ test "execute demo works fully offline against MemFs and produces valid JSON" {
         std.sys.Fs.make_dir_all("/fx/moodle")?
         std.sys.Fs.make_dir_all("/fx/ent/typo3")?
         std.sys.Fs.make_dir_all("/fx/izly")?
+        std.sys.Fs.make_dir_all("/fx/crous")?
         std.sys.write_text("/fx/scodoc/init.json", r#"{"auth":{"session":"20250042","statut":10},"config":{"name":"Camille","statut":10},"semestres":[{"formsemestre_id":142,"semestre_id":3,"titre":"S3","annee_scolaire":"2025-2026"}]}"#)?
         std.sys.write_text("/fx/scodoc/semesters.json", r#"[{"formsemestre_id":142,"semestre_id":3,"titre":"S3","annee_scolaire":"2025-2026"}]"#)?
         std.sys.write_text("/fx/scodoc/bulletin.json", r#"{"relevé":{"type":"BUT","publie":true,"etudiant":{"nom":"EXEMPLE","prenom":"Camille","code_nip":"20250042"},"semestre":{"numero":3,"notes":{"value":"15.0"},"rang":{"value":1,"total":20}},"ues":{},"ressources":{},"saes":{}},"absences":[]}"#)?
@@ -147,6 +155,10 @@ test "execute demo works fully offline against MemFs and produces valid JSON" {
         std.sys.write_text("/fx/izly/operations_topups.json", r#"{"GetHomePageOperationsResult":{"Result":[]}}"#)?
         std.sys.write_text("/fx/izly/operations_transfers.json", r#"{"GetHomePageOperationsResult":{"Result":[]}}"#)?
         std.sys.write_text("/fx/izly/refresh.json", r#"{"LogonLightResult":{"Result":{"SessionId":"s2","Tokens":{"AccessToken":"a2","RefreshToken":"r2"}}}}"#)?
+        std.sys.write_text("/fx/crous/feeds.json", r#"{"results":[{"id":10,"name":"FLUX DEMO","url":"http://crous.mock.local/feed/demo/externe/crous-demo.min.json","is_default":true}]}"#)?
+        std.sys.write_text("/fx/crous/restaurants.json", r#"{"restaurants":[{"id":811,"title":"Resto U Demo","type":"Restaurant","opening":"110,110,110,110,110,000,000","closing":"0","accessibility":true,"wifi":false,"payment":[{"name":"IZLY"}],"menus":[]}]}"#)?
+        std.sys.write_text("/fx/crous/menus.xml", r#"<listemenus><menu date="2027-01-05" restaurant="r811"><repas nom="midi"><plats nom="Plats"><plat><nom><![CDATA[Pasta]]></nom></plat></plats></repas></menu></listemenus>"#)?
+        std.sys.write_text("/fx/crous/news.xml", r#"<root><article id="a1" date="2026-12-10" image="" category="general" title="News"><![CDATA[Hello]]></article></root>"#)?
 
         let options = parse_args(["demo", "--lang", "fr", "--fixtures", "/fx", "--logs", "--json"], .En)?
         let output = execute(options)?
@@ -157,6 +169,7 @@ test "execute demo works fully offline against MemFs and produces valid JSON" {
         assert cur.field("service")?.as_str()? == "all"
         assert cur.field("data")?.field("ent_dashboard")?.field("profile")?.field("display_name")?.as_str()? == "Camille Exemple"
         assert cur.field("data")?.field("izly_summary")?.field("balance")?.field("currency")?.as_str()? == "EUR"
+        assert cur.field("data")?.field("crous_restaurants")?.index(0)?.field("id")?.as_u64()? == 811
         assert cur.field("cache")?.field("hits")?.as_u64()? >= 2
         assert cur.field("logs")?.kind()? is .Array
     }
@@ -211,5 +224,17 @@ test "repository synthetic fixtures parse cleanly across scodoc, moodle, and ent
 
         let izly_ref = execute(parse_args(["izly", "refresh", "--fixtures", "fixtures", "--json"], .En)?)?
         assert std.json.Cursor.new(izly_ref).field("data")?.field("counter")?.as_u64()? == 1
+
+        let crous_reg = execute(parse_args(["crous", "regions", "--fixtures", "fixtures", "--json"], .En)?)?
+        assert std.json.Cursor.new(crous_reg).field("data")?.index(0)?.field("slug")?.as_str()? == "aix.marseille"
+
+        let crous_rest = execute(parse_args(["crous", "restaurant", "--restaurant", "811", "--fixtures", "fixtures", "--json"], .En)?)?
+        assert std.json.Cursor.new(crous_rest).field("data")?.field("title")?.as_str()? == "Resto U Campus Nord"
+
+        let crous_menus = execute(parse_args(["crous", "menus", "--restaurant", "811", "--fixtures", "fixtures", "--json"], .En)?)?
+        assert std.json.Cursor.new(crous_menus).field("data")?.index(1)?.field("meals")?.index(0)?.field("categories")?.index(1)?.field("dishes")?.index(0)?.as_str()? == "Poulet basquaise et riz complet"
+
+        let crous_news = execute(parse_args(["crous", "news", "--fixtures", "fixtures", "--json"], .En)?)?
+        assert std.json.Cursor.new(crous_news).field("data")?.index(0)?.field("id")?.as_str()? == "a1"
     }
 }

@@ -1,0 +1,16 @@
+{
+  "results": [
+    {
+      "id": 10,
+      "name": "FLUX DEMO-NORD",
+      "url": "http://crous.mock.local:8080/feed/demo/externe/crous-demo.min.json",
+      "is_default": true
+    },
+    {
+      "id": 1,
+      "name": "FLUX AIX-MARSEILLE",
+      "url": "http://crous.mock.local:8080/feed/aix.marseille/externe/crous-aix.marseille.min.json",
+      "is_default": false
+    }
+  ]
+}

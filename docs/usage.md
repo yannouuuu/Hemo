@@ -28,6 +28,7 @@ Every module publishes one self-contained Draft 2020-12 JSON Schema under [`sche
 - [`schema/moodle.schema.json`](../schema/moodle.schema.json)
 - [`schema/ent.schema.json`](../schema/ent.schema.json)
 - [`schema/izly.schema.json`](../schema/izly.schema.json)
+- [`schema/crous.schema.json`](../schema/crous.schema.json)
 - [`schema/directory.schema.json`](../schema/directory.schema.json)
 
 Generate strongly typed structs/interfaces directly in your target language without maintaining manual bindings:

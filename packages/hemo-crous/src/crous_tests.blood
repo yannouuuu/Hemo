@@ -1,0 +1,114 @@
+/// Unit and mock-handler tests for `hemo-crous`: regions, full 20-field
+/// restaurant normalization, opening bitmask, XML & inline JSON menus,
+/// direct CDATA closures, regional news, and caching.
+namespace hemo.crous
+
+priv fn mock_config() -> Config {
+    Config { base_url: "http://crous.mock.local/feed", cache_ttl_ms: 300_000 }
+}
+
+test "parse_regions extracts dotted slugs and sorts alphabetically" {
+    let raw = r#"{"results":[{"id":10,"name":"FLUX LILLE","url":"http://crous.mock.local:8080/feed/lille/externe/crous-lille.min.json","is_default":false},{"id":1,"name":"FLUX AIX-MARSEILLE","url":"http://crous.mock.local:8080/feed/aix.marseille/externe/crous-aix.marseille.min.json","is_default":true}]}"#
+    let regions = parse_regions(raw)?
+    assert regions.len() == 2
+    assert regions[0].slug == "aix.marseille"
+    assert regions[0].name == "AIX-MARSEILLE"
+    assert regions[0].is_default
+    assert regions[1].slug == "lille"
+    assert regions[1].id == 10
+}
+
+test "parse_restaurants normalizes all 20 API fields, bitmask, and inline menus" {
+    let raw = "{\"restaurants\":[{\"id\":811,\"title\":\"Resto U Campus Nord\",\"lat\":50.61,\"lon\":3.14,\"area\":\"Campus Nord\",\"adresse\":\"1 rue du Campus\",\"opening\":\"110,110,110,110,110,000,000\",\"closing\":\"0\",\"type\":\"Restaurant\",\"accessibility\":true,\"wifi\":true,\"shortdesc\":\"Self étudiant\",\"description\":\"Desc\navec contrôle\",\"access\":\"Métro L1\",\"operationalhours\":\"11h30-14h\",\"contact\":{\"tel\":\"0300000000\",\"email\":\"ru@campus.mock.local\"},\"crousandgo\":\"https://crous.mock.local/go\",\"photo\":{\"src\":\"https://crous.mock.local/img.jpg\",\"alt\":\"RU\"},\"payment\":[{\"name\":\"IZLY\"},{\"name\":\"CB\"}],\"menus\":[{\"date\":\"2026-12-28\",\"meal\":[{\"name\":\"soir\",\"foodcategory\":[{\"name\":\"Plats\",\"dishes\":[{\"name\":\"Gratin\"}]}]},{\"name\":\"midi\",\"foodcategory\":[{\"name\":\"Fermeture\",\"dishes\":[{\"name\":\"Fermé vacances\"}]}]}]}]}]}"
+    let restos = parse_restaurants(raw)?
+    assert restos.len() == 1
+    let r = restos[0]
+    assert r.id == 811
+    assert r.restaurant_type == "Restaurant"
+    assert r.area == "Campus Nord"
+    assert r.accessibility && r.wifi && !r.is_closed
+    assert r.opening_days.len() == 7
+    assert r.opening_days[0].morning && r.opening_days[0].noon && !r.opening_days[0].evening
+    assert !r.opening_days[5].morning && !r.opening_days[5].noon
+    assert r.contact.email == "ru@campus.mock.local"
+    assert r.photo.url == "https://crous.mock.local/img.jpg"
+    assert r.payment_methods.len() == 2
+    assert r.menus.len() == 1
+    // Meals sorted chronologically: Lunch (midi) before Dinner (soir)
+    assert r.menus[0].meals[0].moment == .Lunch
+    assert r.menus[0].meals[0].information == .Some("Fermé vacances")
+    assert r.menus[0].meals[1].moment == .Dinner
+    assert r.menus[0].meals[1].categories[0].dishes[0] == "Gratin"
+}
+
+test "parse_menus_xml handles both <plat><nom> lists and direct CDATA closure notices" {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<listemenus>
+  <menu date="2027-01-05" restaurant="r811">
+    <repas nom="midi">
+      <plats nom="Plats">
+        <plat><nom><![CDATA[Poulet basquaise]]></nom></plat>
+        <plat><nom><![CDATA[]]></nom></plat>
+        <plat><nom><![CDATA[Riz complet]]></nom></plat>
+      </plats>
+      <plats nom="Informations">
+        <plat><nom><![CDATA[Menu végétarien disponible]]></nom></plat>
+      </plats>
+    </repas>
+  </menu>
+  <menu date="2026-12-29" restaurant="r811">
+    <repas nom="midi">
+      <plats nom="Fermeture"><![CDATA[Structure fermée pour congés]]></plats>
+    </repas>
+  </menu>
+  <menu date="2027-01-05" restaurant="r999">
+    <repas nom="soir"><plats nom="Plats"><plat><nom><![CDATA[Soupe]]></nom></plat></plats></repas>
+  </menu>
+</listemenus>"#
+    let filtered = parse_menus_xml(xml, .Some(811))?
+    assert filtered.len() == 2
+    assert filtered[0].date_iso == "2026-12-29"
+    assert filtered[0].meals[0].information == .Some("Structure fermée pour congés")
+    assert filtered[1].date_iso == "2027-01-05"
+    assert filtered[1].meals[0].categories[0].dishes.len() == 2
+    assert filtered[1].meals[0].information == .Some("Menu végétarien disponible")
+
+    let all = parse_menus_xml(xml, .None)?
+    assert all.len() == 3
+}
+
+test "parse_news_xml extracts article attributes, HTML body, and clean plain text" {
+    let xml = r#"<root><article id="a1" date="2026-11-10" image="https://crous.mock.local/a1.jpg" category="general" title="Repas &amp; Solidarité"><![CDATA[<strong>Repas à 1 €</strong> pour tous les étudiants.]]></article></root>"#
+    let news = parse_news_xml(xml)?
+    assert news.len() == 1
+    assert news[0].id == "a1"
+    assert news[0].title == "Repas & Solidarité"
+    assert news[0].plain_text == "Repas à 1 € pour tous les étudiants."
+}
+
+test "client operations fetch and cache regions, restaurants, menus, and news" {
+    let cfg = mock_config()
+    let table = hemo.core.MockHttpTable.new()
+        .with_ok(regions_url(cfg), r#"{"results":[{"id":10,"name":"FLUX DEMO","url":"http://crous.mock.local/feed/demo/externe/crous-demo.min.json","is_default":false}]}"#)
+        .with_ok(restaurants_url(cfg, "demo"), r#"{"restaurants":[{"id":811,"title":"Resto U Demo","type":"Restaurant","opening":"110,110,110,110,110,000,000","closing":"0","accessibility":true,"wifi":false,"payment":[{"name":"IZLY"}],"menus":[]}]}"#)
+        .with_ok(menus_url(cfg, "demo"), r#"<listemenus><menu date="2027-01-05" restaurant="r811"><repas nom="midi"><plats nom="Plats"><plat><nom><![CDATA[Couscous]]></nom></plat></plats></repas></menu></listemenus>"#)
+        .with_ok(news_url(cfg, "demo"), r#"<root><article id="a1" date="2026-11-10" image="" category="general" title="Info"><![CDATA[Texte]]></article></root>"#)
+
+    provide {
+        hemo.core.Http.Mock(move table),
+        hemo.core.Clock.Fixed(1_765_000_000_000),
+        hemo.core.Cache.Memory(),
+        hemo.core.Retry.Immediate(hemo.core.RetryPolicy {}),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.En),
+    } {
+        assert list_regions(cfg)?.len() == 1
+        let resto = get_restaurant(cfg, "demo", 811)?
+        assert resto.title == "Resto U Demo"
+        // Second call hits cache.
+        let _ = list_restaurants(cfg, "demo")?
+        assert hemo.core.CacheControl.stats().hits >= 1
+        assert list_menus(cfg, "demo", .Some(811))?[0].meals[0].categories[0].dishes[0] == "Couscous"
+        assert list_news(cfg, "demo")?[0].id == "a1"
+    }
+}

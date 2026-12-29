@@ -4,7 +4,7 @@
 
 <br>
 
-Clients modulaires pilotés par effets algébriques pour **Scodoc_Notes**, **Moodle**, les **portails ENT** et **Izly (CROUS)** — exécutables à l'identique en TLS 1.3 + CAS/SOAP/REST natif Blood ou sur mocks déterministes hors-ligne.
+Clients modulaires pilotés par effets algébriques pour **Scodoc_Notes**, **Moodle**, les **portails ENT**, **Izly** et le **CROUS** — exécutables à l'identique en HTTP/TLS 1.3 natif Blood ou sur mocks déterministes hors-ligne.
 
 <br>
 
@@ -25,7 +25,7 @@ Clients modulaires pilotés par effets algébriques pour **Scodoc_Notes**, **Moo
 
 ## Pourquoi Hemo
 
-- **Un seul client, n'importe quel transport.** Les modules métier (`hemo-scodoc`, `hemo-moodle`, `hemo-ent`, `hemo-izly`) restent purs (`caps: []`) et déclarent HTTP, auth, cache, retry, horloge, logs et i18n via les effets algébriques de Blood. Passez de `hemo.live.Http.Live` à `hemo.core.Http.Mock` dans un seul bloc `provide`.
+- **Un seul client, n'importe quel transport.** Les modules métier (`hemo-scodoc`, `hemo-moodle`, `hemo-ent`, `hemo-izly`, `hemo-crous`) restent purs (`caps: []`) et déclarent HTTP, auth, cache, retry, horloge, logs et i18n via les effets algébriques de Blood. Passez de `hemo.live.Http.Live` à `hemo.core.Http.Mock` dans un seul bloc `provide`.
 - **Zéro bruit des API legacy.** Masque les notes mixtes `"~"`/`"15.42"` de ScoDoc ainsi que les tableaux `wsfunction`, exceptions HTTP 200 et enveloppes AJAX CAS (`lib/ajax/service.php`) de Moodle derrière des types `@derive(Eq, Show, std.Json)` stricts.
 - **100 % Blood, pensé pour grandir.** TLS 1.3 natif, `CookieJar`, connexion Apereo CAS et i18n EN/FR — aucun runtime externe. N'importez que le package dont vous avez besoin.
 
@@ -61,6 +61,7 @@ graph TD
     Moodle["hemo-moodle<br/>REST & AJAX/CAS · Cours · Sections · Devoirs"]
     Ent["hemo-ent<br/>Accueil · Applis · Actus · Tâches · Signets · Espaces"]
     Izly["hemo-izly<br/>SOAP/REST · Solde · Tarif · Historique · HOTP QR"]
+    Crous["hemo-crous<br/>Régions · Restos U · Menus · Actualités"]
     Dir["hemo-directory<br/>Registre d'universités · Presets (lille, ...)"]
     Live["hemo-live<br/>HTTP Blood · TLS 1.3/1.2 · CookieJar · Apereo CAS"]
     CLI["hemo-cli<br/>CLI JSON localisée (--live / hors-ligne)"]
@@ -69,6 +70,7 @@ graph TD
     Core --> Moodle
     Core --> Ent
     Core --> Izly
+    Core --> Crous
     Core --> Live
     ScoDoc --> Dir
     Moodle --> Dir
@@ -77,6 +79,7 @@ graph TD
     Moodle --> CLI
     Ent --> CLI
     Izly --> CLI
+    Crous --> CLI
     Dir --> CLI
     Live --> CLI
 ```
@@ -92,6 +95,7 @@ graph TD
 | **[`hemo-moodle`](packages/hemo-moodle/)** | `hemo-core` | Types ergonomiques Moodle (`PublicConfig`, `MoodleUser`, `Course`, `CourseSection`, `Assignment`, `Announcement`), `QueryBuilder`, REST + AJAX/CAS ([doc](packages/hemo-moodle/README.fr.md)) |
 | **[`hemo-ent`](packages/hemo-ent/)** | `hemo-core` | Client ENT multi-fournisseurs avec détection automatique du moteur (`ProviderKind.Auto`), matrice de capacités (`ProviderCapabilities`), surcharges `EndpointPaths` et adaptateurs isolés (dont `typo3` lecture/écriture CRUD complète) ([doc](packages/hemo-ent/README.fr.md)) |
 | **[`hemo-izly`](packages/hemo-izly/)** | `hemo-core` | Client Izly CROUS pur Blood (SOAP `Logon`/activation, solde REST, tarif boursier CROUS, opérations fusionnées, rafraîchissement `LogonLight` et codes OTP QR HMAC-SHA1 hors-ligne) ([doc](packages/hemo-izly/README.fr.md)) |
+| **[`hemo-crous`](packages/hemo-crous/)** | `hemo-core` | Client CROUS Mobile v2 pur Blood couvrant les 26 régions, les catalogues restos complets (20 champs, horaires, bitmask 7 jours, GPS, contacts, paiements, menus embarqués), menus XML quotidiens et actualités régionales ([doc](packages/hemo-crous/README.fr.md)) |
 | **[`hemo-directory`](packages/hemo-directory/)** | `hemo-core`, services | Registre d'universités pur (`caps: []`) et extensible résolvant des identifiants courts comme `"lille"` en configs `hemo-ent`, `hemo-moodle` et `hemo-scodoc` prêtes à l'emploi ([doc](packages/hemo-directory/README.fr.md)) |
 | **[`hemo-live`](packages/hemo-live/)** | `hemo-core`, `http` | Couches 100 % Blood HTTPS/TLS 1.3 (avec bascule TLS 1.2 auto pour serveurs legacy), `CookieJar`, redirections et SSO Apereo CAS dynamique |
 | **[`hemo-cli`](packages/hemo-cli/)** | workspace | CLI JSON EN/FR exécutant des requêtes en direct (`--live`) ou des démos hors-ligne |
@@ -157,7 +161,7 @@ blood run hemo.cli.main -- moodle contents --course 101 --lang fr
 
 | Commande | Description |
 |---|---|
-| `demo` | Démo combinée ScoDoc + Moodle + ENT + Izly avec statistiques de cache |
+| `demo` | Démo combinée ScoDoc + Moodle + ENT + Izly + CROUS avec statistiques de cache |
 | `universities [query]` | Liste ou filtre les universités intégrées (`lille`, etc.) en JSON |
 | `scodoc probe [--live --url ...]` | Découvre l'URL SSO/CAS Passerelle sans identifiant |
 | `scodoc init` | Charge la configuration Passerelle, les semestres et le dernier relevé |
@@ -187,8 +191,13 @@ blood run hemo.cli.main -- moodle contents --course 101 --lang fr
 | `izly operations` | Paiements, rechargements et virements triés du plus récent (`GetHomePageOperations`) |
 | `izly otp` | Code OTP QR de paiement HMAC-SHA1 hors-ligne et compteur suivant |
 | `izly login` / `tokenize` / `refresh` | Connexion/activation SOAP en 2 étapes et rafraîchissement `LogonLight` |
+| `crous regions` | Liste les 26 flux régionaux CROUS (`feeds.json`) |
+| `crous restaurants [--region <slug> \| -u <id>]` | Catalogue complet des restos U (20 champs + menus embarqués) |
+| `crous restaurant --restaurant <id>` | Détail complet d'un restaurant CROUS |
+| `crous menus [--restaurant <id>]` | Menus quotidiens XML structurés et avis de fermeture (`menu2014.xml`) |
+| `crous news [--region <slug> \| -u <id>]` | Actualités régionales CROUS (`actu.xml`) |
 
-**Options globales :** `--live`, `--json` (automatique en pipe), `-u` / `--university <id>` (ou `HEMO_UNIVERSITY`), `--unit <id>` (ou `HEMO_SCODOC_UNIT`), `--url <url_base>`, `--provider <auto|typo3>` (ou `HEMO_ENT_PROVIDER`), `--lang <en|fr>` (ou `HEMO_LANG`), `--fixtures <dir>`, `--logs`, `--compact`, `-h` / `--help`.
+**Options globales :** `--live`, `--json` (automatique en pipe), `-u` / `--university <id>` (ou `HEMO_UNIVERSITY`), `--unit <id>` (ou `HEMO_SCODOC_UNIT`), `--url <url_base>`, `--provider <auto|typo3>` (ou `HEMO_ENT_PROVIDER`), `--region <slug>` (ou `HEMO_CROUS_REGION`), `--restaurant <id>` (ou `HEMO_CROUS_RESTAURANT`), `--lang <en|fr>` (ou `HEMO_LANG`), `--fixtures <dir>`, `--logs`, `--compact`, `-h` / `--help`.
 
 </details>
 
@@ -205,6 +214,7 @@ blood run hemo.cli.main -- moodle contents --course 101 --lang fr
 | Documentation `hemo-moodle` | [packages/hemo-moodle/README.fr.md](packages/hemo-moodle/README.fr.md) · [EN](packages/hemo-moodle/README.md) |
 | Documentation `hemo-ent` | [packages/hemo-ent/README.fr.md](packages/hemo-ent/README.fr.md) · [EN](packages/hemo-ent/README.md) |
 | Documentation `hemo-izly` | [packages/hemo-izly/README.fr.md](packages/hemo-izly/README.fr.md) · [EN](packages/hemo-izly/README.md) |
+| Documentation `hemo-crous` | [packages/hemo-crous/README.fr.md](packages/hemo-crous/README.fr.md) · [EN](packages/hemo-crous/README.md) |
 | Documentation `hemo-directory` | [packages/hemo-directory/README.fr.md](packages/hemo-directory/README.fr.md) · [EN](packages/hemo-directory/README.md) |
 | Guide de contribution | [CONTRIBUTING.fr.md](CONTRIBUTING.fr.md) · [EN](CONTRIBUTING.md) |
 | Guide pour agents IA (EN) | [AGENT.md](AGENT.md) |

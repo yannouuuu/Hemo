@@ -1,0 +1,162 @@
+/// CROUS Mobile v2 route adapter for `hemo-cli` (mock + `--live`).
+namespace hemo.cli
+
+priv fn crous_mock_config() -> hemo.crous.Config {
+    hemo.crous.Config { base_url: "http://crous.mock.local/feed", cache_ttl_ms: 300_000 }
+}
+
+priv fn build_crous_mock_http(
+    options: CliOptions,
+) -> hemo.core.MockHttpTable needs { std.sys.Fs } fails { hemo.core.Error } {
+    let cfg = crous_mock_config()
+    let dir = std.path.join(options.fixtures_dir, "crous")
+    let slug = if options.crous_region.is_empty() { "demo" } else { options.crous_region }
+    hemo.core.load_mock_routes([
+        hemo.core.FixtureRoute { url: hemo.crous.regions_url(cfg), path: std.path.join(dir, "feeds.json") },
+        hemo.core.FixtureRoute { url: hemo.crous.restaurants_url(cfg, slug), path: std.path.join(dir, "restaurants.json") },
+        hemo.core.FixtureRoute { url: hemo.crous.menus_url(cfg, slug), path: std.path.join(dir, "menus.xml") },
+        hemo.core.FixtureRoute { url: hemo.crous.news_url(cfg, slug), path: std.path.join(dir, "news.xml") },
+    ])?
+}
+
+priv fn dispatch_crous(
+    cfg: hemo.crous.Config,
+    region_slug: str,
+    restaurant_filter: Option<u64>,
+    restaurant_id: u64,
+    options: CliOptions,
+    status_key: hemo.core.MessageKey,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let action = normalize_crous_action(options.route.action)
+    if action == "regions" {
+        let data = hemo.crous.list_regions(cfg)?
+        return format_envelope_with("crous", "regions", status_key, data, options.include_logs, options.compact)
+    }
+    if action == "restaurants" {
+        let data = hemo.crous.list_restaurants(cfg, region_slug)?
+        return format_envelope_with("crous", "restaurants", status_key, data, options.include_logs, options.compact)
+    }
+    if action == "restaurant" {
+        let data = hemo.crous.get_restaurant(cfg, region_slug, restaurant_id)?
+        return format_envelope_with("crous", "restaurant", status_key, data, options.include_logs, options.compact)
+    }
+    if action == "menus" {
+        let data = hemo.crous.list_menus(cfg, region_slug, restaurant_filter)?
+        return format_envelope_with("crous", "menus", status_key, data, options.include_logs, options.compact)
+    }
+    if action == "news" {
+        let data = hemo.crous.list_news(cfg, region_slug)?
+        return format_envelope_with("crous", "news", status_key, data, options.include_logs, options.compact)
+    }
+    fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "crous ${action}")
+}
+
+priv fn dispatch_crous_mock(
+    options: CliOptions,
+    status_key: hemo.core.MessageKey,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let slug = if options.crous_region.is_empty() { "demo" } else { options.crous_region }
+    let filter: Option<u64> = if options.restaurant_id_explicit { .Some(options.restaurant_id) } else { .None }
+    dispatch_crous(crous_mock_config(), slug, filter, options.restaurant_id, options, status_key)?
+}
+
+priv fn run_live_crous(
+    options: CliOptions,
+) -> str needs {
+    std.sys.Env,
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let cfg = if !options.base_url.is_empty() {
+        hemo.crous.Config { base_url: options.base_url.clone() }
+    } else {
+        hemo.crous.Config {}
+    }
+    let action = normalize_crous_action(options.route.action)
+    let slug = if action == "regions" { "" } else { resolve_live_crous_region(options)? }
+    let rest_id_opt = resolve_live_restaurant_opt(options)?
+    let rest_id = match rest_id_opt {
+        .Some(id) => id
+        .None => if action == "restaurant" {
+            fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, "--restaurant <id> or HEMO_CROUS_RESTAURANT is required")
+        } else {
+            0
+        }
+    }
+    dispatch_crous(cfg, slug, rest_id_opt, rest_id, options, .CliLiveComplete)?
+}
+
+priv fn normalize_crous_action(raw: str) -> str {
+    if raw.is_empty() {
+        "restaurants"
+    } else if raw == "feeds" {
+        "regions"
+    } else if raw == "restos" {
+        "restaurants"
+    } else if raw == "resto" {
+        "restaurant"
+    } else if raw == "menu" {
+        "menus"
+    } else if raw == "actualites" || raw == "actu" {
+        "news"
+    } else {
+        raw.clone()
+    }
+}
+
+priv fn resolve_live_crous_region(
+    options: CliOptions,
+) -> str needs { std.sys.Env } fails { hemo.core.Error } {
+    if !options.crous_region.is_empty() {
+        return options.crous_region.clone()
+    }
+    if std.sys.Env.var("HEMO_CROUS_REGION") is .Some(raw) && !raw.trim().is_empty() {
+        return raw.trim()
+    }
+    if resolve_university_opt(options)? is .Some(univ) {
+        if !univ.crous_region.is_empty() {
+            return univ.crous_region
+        }
+        fail hemo.core.Error.unsupported("university '${univ.id}' has no configured CROUS region")
+    }
+    fail hemo.core.Error.invalid_input(
+        .ErrorInvalidArgument,
+        "--region <slug>, -u/--university <id>, or HEMO_CROUS_REGION is required with --live",
+    )
+}
+
+priv fn resolve_live_restaurant_opt(
+    options: CliOptions,
+) -> Option<u64> needs { std.sys.Env } fails { hemo.core.Error } {
+    if options.restaurant_id_explicit {
+        return .Some(options.restaurant_id)
+    }
+    let .Some(raw) = std.sys.Env.var("HEMO_CROUS_RESTAURANT") else { return .None }
+    let trimmed = raw.trim()
+    if trimmed.is_empty() { return .None }
+    .Some(parse_u64_flag(trimmed)?)
+}
