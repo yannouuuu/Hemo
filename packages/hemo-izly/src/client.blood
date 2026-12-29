@@ -1,0 +1,251 @@
+/// Effect-driven Izly client operations powered by `hemo-core` algebraic effects
+/// (`Http`, `Cache`, `Retry`, `Clock`, `Logger`, `I18n`).
+namespace hemo.izly
+
+/// Step 1 of Izly login: submits `identifier` + 6-digit `password` to SOAP
+/// `Logon`, triggering the email/SMS activation link.
+pub fn login(
+    config: Config,
+    identifier: str,
+    password: str,
+) -> LoginChallenge needs {
+    hemo.core.Http,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let body = build_login_soap_body(config, identifier, password)
+    let req = build_soap_request(config, body)
+    hemo.core.log_info(.LogServiceFetch, config.soap_url)
+    let resp = hemo.core.send_with_retry(req)?
+    let challenge = parse_login_response(resp.body)?
+    hemo.core.log_info(.LogServiceParsed, "izly:login")
+    challenge
+}
+
+/// Resolves an `https://` activation email link to its `izly://` redirect target.
+/// Returns `raw_url` directly when it already starts with `izly://`.
+pub fn extract_activation_url(
+    raw_url: str,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let trimmed = raw_url.trim()
+    if trimmed.starts_with("izly://") {
+        return trimmed
+    }
+    hemo.core.log_info(.LogServiceFetch, trimmed)
+    let resp = hemo.core.Http.send(hemo.core.HttpRequest.get(trimmed))?
+    for h in resp.headers {
+        if h.name == "Location" || h.name == "location" {
+            let loc = h.value.trim()
+            if !loc.is_empty() { return loc }
+        }
+    }
+    if resp.final_url.starts_with("izly://") {
+        return resp.final_url
+    }
+    fail hemo.core.Error.auth_expired("Izly activation link expired or missing Location header")
+}
+
+/// Step 2 of Izly login: exchanges an activation link (`izly://...` or `https://...`)
+/// for active OAuth tokens, session ID, OTP seed, profile, and initial balance.
+pub fn tokenize(
+    config: Config,
+    activation_url: str,
+) -> TokenizeResult needs {
+    hemo.core.Http,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let resolved = extract_activation_url(activation_url)?
+    let (identifier, act_code) = parse_activation_link(resolved)?
+    let body = build_tokenize_soap_body(config, identifier, act_code)
+    let req = build_soap_request(config, body)
+    hemo.core.log_info(.LogServiceFetch, config.soap_url)
+    let resp = hemo.core.send_with_retry(req)?
+    let result = parse_tokenize_response(resp.body)?
+    hemo.core.log_info(.LogServiceParsed, "izly:tokenize")
+    result
+}
+
+/// Fetches the live account balance (`IsSessionValid`) with short-TTL caching.
+pub fn fetch_balance(
+    config: Config,
+    ident: Identification,
+) -> Balance needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let key = "izly:balance:${ident.identifier}"
+    let raw = fetch_cached_request(key, build_balance_request(config, ident), config.cache_ttl_ms)?
+    let bal = parse_balance_response(raw)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    bal
+}
+
+/// Fetches the student's CROUS tariff (`GetContactDetails`) using `identifier`,
+/// falling back to internal `user_id` on non-auth failures (matching Izly quirks).
+pub fn fetch_tariff(
+    config: Config,
+    ident: Identification,
+) -> Tariff needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let key = "izly:tariff:${ident.identifier}"
+    let raw = try {
+        fetch_cached_request(key, build_tariff_request(config, ident, ident.identifier), config.cache_ttl_ms)?
+    } catch {
+        hemo.core.Error { kind: .AuthExpired, .. } => fail hemo.core.Error.auth_expired("Izly session expired")
+        _ => {
+            if ident.user_id.is_empty() || ident.user_id == ident.identifier {
+                fail hemo.core.Error.parse("unable to resolve Izly CROUS tariff")
+            }
+            fetch_cached_request(key, build_tariff_request(config, ident, ident.user_id), config.cache_ttl_ms)?
+        }
+    }
+    let tariff = parse_tariff_response(raw)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    tariff
+}
+
+/// Fetches operations for a single `OperationGroup` (`Payments`, `TopUps`, `Transfers`).
+pub fn fetch_operations(
+    config: Config,
+    ident: Identification,
+    group: OperationGroup,
+    limit: u32,
+) -> Vec<Transaction> needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let eff_limit = if limit == 0 { 100u32 } else { limit }
+    let key = "izly:ops:${ident.identifier}:${group.code()}:${eff_limit}"
+    let req = build_operations_request(config, ident, group, eff_limit)
+    let raw = fetch_cached_request(key, move req, config.cache_ttl_ms)?
+    let ops = parse_operations_response(raw, group)?
+    hemo.core.log_info(.LogServiceParsed, key)
+    ops
+}
+
+/// Fetches payments, top-ups, and transfers and merges them newest-first.
+pub fn fetch_all_operations(
+    config: Config,
+    ident: Identification,
+    limit: u32,
+) -> Vec<Transaction> needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let all: Vec<Transaction> = []
+    for tx in fetch_operations(config, ident, .Payments, limit)? { all.push(tx.clone()) }
+    for tx in fetch_operations(config, ident, .TopUps, limit)? { all.push(tx.clone()) }
+    for tx in fetch_operations(config, ident, .Transfers, limit)? { all.push(tx.clone()) }
+    sort_transactions_desc(mut all)
+    all
+}
+
+/// Fetches a full wallet snapshot (balance, merged history, best-effort tariff).
+pub fn fetch_summary(
+    config: Config,
+    ident: Identification,
+    limit: u32,
+) -> AccountSummary needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let balance = fetch_balance(config, ident)?
+    let transactions = fetch_all_operations(config, ident, limit)?
+    let tariff: Option<Tariff> = match try fetch_tariff(config, ident) {
+        .Ok(t) => .Some(t)
+        .Err(_) => .None
+    }
+    AccountSummary { balance, tariff, transactions }
+}
+
+/// Refreshes an expired Izly session via `LogonLight` using the next HOTP code,
+/// invalidating cached balance and returning an updated `Identification`.
+pub fn refresh_session(
+    config: Config,
+    ident: Identification,
+    password: str,
+) -> Identification needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let pass_otp = build_pass_otp(password, ident.seed, ident.counter)?
+    let req = build_refresh_request(config, ident, password, pass_otp)
+    hemo.core.log_info(.LogServiceFetch, logon_light_url(config))
+    let resp = hemo.core.send_with_retry(req)?
+    let updated = parse_refresh_response(resp.body, ident, ident.counter + 1)?
+    hemo.core.Cache.remove("izly:balance:${ident.identifier}")
+    hemo.core.log_info(.LogServiceParsed, "izly:refresh")
+    updated
+}
+
+priv fn fetch_cached_request(
+    cache_key: str,
+    move request: hemo.core.HttpRequest,
+    ttl_ms: u64,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+} fails { hemo.core.Error } {
+    let now = hemo.core.Clock.now_ms()
+    if hemo.core.Cache.get(cache_key) is .Some(entry) && !entry.is_expired(now) {
+        hemo.core.log_info(.LogCacheHit, cache_key)
+        return entry.value
+    }
+    hemo.core.log_info(.LogCacheMiss, cache_key)
+    let body = hemo.core.send_with_retry(request)?.body
+    hemo.core.Cache.put(cache_key, body, ttl_ms)
+    hemo.core.log_info(.LogCacheStore, cache_key)
+    body
+}
+
+priv fn sort_transactions_desc(mut items: Vec<Transaction>) {
+    items.sort_by { a, b =>
+        if a.timestamp_ms > b.timestamp_ms {
+            Ordering.Less
+        } else if a.timestamp_ms < b.timestamp_ms {
+            Ordering.Greater
+        } else {
+            Ordering.Equal
+        }
+    }
+}

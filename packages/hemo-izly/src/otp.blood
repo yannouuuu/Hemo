@@ -1,0 +1,70 @@
+/// Pure Blood Izly HOTP (HMAC-SHA1 + URL-safe Base64 without padding) used
+/// for offline RU payment QR codes and `LogonLight` session refreshes.
+namespace hemo.izly
+
+/// Encodes `counter` as 8 big-endian bytes interpreted as Latin-1 Unicode
+/// scalars and UTF-8 encoded, matching Izly's mobile client & `packBigEndian`.
+pub fn pack_big_endian_utf8(counter: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let shift: u64 = 56
+    loop (step: u32 = 0, s: u64 = shift) {
+        if step >= 8 { break }
+        let b = ((counter >> s) & 0xff).to_u8()
+        if b < 0x80 {
+            out.push(b)
+        } else {
+            out.push(0xc0 | (b >> 6))
+            out.push(0x80 | (b & 0x3f))
+        }
+        if step == 7 { break }
+        continue(step + 1, s - 8)
+    }
+    out
+}
+
+/// Computes the base64url-unpadded HMAC-SHA1 OTP for a base64 `seed` and `counter`.
+pub fn generate_otp(seed_b64: str, counter: u64) -> str fails { hemo.core.Error } {
+    let key = decode_seed(seed_b64)?
+    let msg = pack_big_endian_utf8(counter)
+    let digest = std.crypto.hmac_sha1(key, msg)
+    std.enc.base64_str(digest, .UrlNoPad)
+}
+
+/// Builds a `PaymentOtp` payload ready for QR code rendering with next counter.
+pub fn generate_payment_otp(seed_b64: str, counter: u64) -> PaymentOtp fails { hemo.core.Error } {
+    let otp_code = generate_otp(seed_b64, counter)?
+    PaymentOtp {
+        otp_code,
+        counter,
+        next_counter: counter + 1,
+        ttl_seconds: 30,
+    }
+}
+
+/// Concatenates the user's 6-digit PIN `password` with the generated OTP for
+/// `LogonLight`'s `passOTP` header.
+pub fn build_pass_otp(
+    password: str,
+    seed_b64: str,
+    counter: u64,
+) -> str fails { hemo.core.Error } {
+    let otp = generate_otp(seed_b64, counter)?
+    "${password}${otp}"
+}
+
+priv fn decode_seed(seed_b64: str) -> Vec<u8> fails { hemo.core.Error } {
+    let trimmed = seed_b64.trim()
+    if trimmed.is_empty() {
+        fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, "Izly OTP seed is empty")
+    }
+    let raw = std.bytes.of_str(trimmed)
+    try {
+        std.enc.base64_decode_vec(raw, .Standard)?
+    } catch {
+        std.Malformed { .. } => try {
+            std.enc.base64_decode_vec(raw, .StandardNoPad)?
+        } catch {
+            std.Malformed { .. } => fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, "invalid base64 Izly OTP seed")
+        }
+    }
+}
