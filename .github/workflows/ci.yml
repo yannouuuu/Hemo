@@ -38,8 +38,8 @@ jobs:
 
       - name: Verify hemo-core remains service-agnostic
         run: |
-          if grep -qiE 'scodoc|moodle' packages/hemo-core/src/*.blood; then
-            echo "error: packages/hemo-core must contain zero ScoDoc or Moodle references" >&2
+          if grep -qiE 'scodoc|moodle|izly|typo3' packages/hemo-core/src/*.blood; then
+            echo "error: packages/hemo-core must contain zero vendor/service references" >&2
             exit 1
           fi
 
@@ -77,3 +77,11 @@ jobs:
           ./hemo ent bookmarks --compact > /dev/null
           ./hemo ent spaces --compact > /dev/null
           ./hemo ent preferences --compact > /dev/null
+          ./hemo izly summary --json > /dev/null
+          ./hemo izly balance --json > /dev/null
+          ./hemo izly tariff --json > /dev/null
+          ./hemo izly operations --json > /dev/null
+          ./hemo izly otp --json > /dev/null
+          ./hemo izly login --json > /dev/null
+          ./hemo izly tokenize --json > /dev/null
+          ./hemo izly refresh --json > /dev/null

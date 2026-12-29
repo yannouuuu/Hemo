@@ -13,6 +13,7 @@ priv struct DemoBundle {
     moodle_assignments: Vec<hemo.moodle.Assignment>
     moodle_announcements: Vec<hemo.moodle.Announcement>
     ent_dashboard: hemo.ent.Dashboard
+    izly_summary: hemo.izly.AccountSummary
 }
 
 /// Runs the requested CLI route against the offline mock effect stack.
@@ -77,6 +78,7 @@ priv fn run_demo_bundle(
         moodle_assignments: hemo.moodle.get_assignments(moodle, filter)?,
         moodle_announcements: hemo.moodle.get_announcements(moodle)?,
         ent_dashboard: hemo.ent.get_dashboard(ent)?,
+        izly_summary: hemo.izly.fetch_summary(izly_mock_config(), izly_mock_ident(), 100)?,
     }
     format_envelope("all", "demo", bundle, options.include_logs, options.compact)
 }

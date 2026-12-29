@@ -1,0 +1,171 @@
+/// Pure SOAP XML and REST HTTP request builders for the Izly API.
+namespace hemo.izly
+
+/// Returns the REST `IsSessionValid` endpoint URL.
+pub fn is_session_valid_url(config: Config) -> str {
+    "${strip_trailing_slash(config.rest_base_url)}/IsSessionValid"
+}
+
+/// Returns the REST `GetContactDetails` endpoint URL.
+pub fn contact_details_url(config: Config) -> str {
+    "${strip_trailing_slash(config.rest_base_url)}/GetContactDetails"
+}
+
+/// Returns the REST `GetHomePageOperations` URL for `group` and `limit`.
+pub fn operations_url(config: Config, group: OperationGroup, limit: u32) -> str {
+    let base = strip_trailing_slash(config.rest_base_url)
+    "${base}/GetHomePageOperations?transactionGroup=${group.code()}&top=${limit}"
+}
+
+/// Returns the REST `LogonLight` session refresh URL.
+pub fn logon_light_url(config: Config) -> str {
+    "${strip_trailing_slash(config.rest_base_url)}/LogonLight"
+}
+
+/// Extracts `(identifier, activation_code)` from an `izly://<id>/<code>` URL.
+pub fn parse_activation_link(activation_url: str) -> (str, str) fails { hemo.core.Error } {
+    let trimmed = strip_trailing_slash(activation_url.trim())
+    let parts = trimmed.split("/")
+    let non_empty: Vec<str> = []
+    for p in parts {
+        if !p.is_empty() && !p.ends_with(":") {
+            non_empty.push(p.clone())
+        }
+    }
+    if non_empty.len() < 2 {
+        fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, "invalid Izly activation URL")
+    }
+    let code = non_empty[non_empty.len() - 1].clone()
+    let identifier = non_empty[non_empty.len() - 2].clone()
+    if code.is_empty() || identifier.is_empty() {
+        fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, "invalid Izly activation URL")
+    }
+    (identifier, code)
+}
+
+/// Builds the Step-1 SOAP `Logon` XML payload (`identifier` + 6-digit `password`).
+pub fn build_login_soap_body(config: Config, identifier: str, password: str) -> str {
+    let ver = xml_escape(config.service_version)
+    let lang = xml_escape(config.language)
+    let user = xml_escape(identifier.trim())
+    let pwd = xml_escape(password)
+    let ctype = xml_escape(config.client_type)
+    let head = "<?xml version=\"1.0\" encoding=\"utf-8\"?><v:Envelope xmlns:i=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:d=\"http://www.w3.org/2001/XMLSchema\" xmlns:c=\"http://schemas.xmlsoap.org/soap/encoding/\" xmlns:v=\"http://schemas.xmlsoap.org/soap/envelope/\"><v:Body><Logon xmlns=\"Service\" id=\"o0\" c:root=\"1\">"
+    let fields = "<version i:type=\"d:string\">${ver}</version><channel i:type=\"d:string\">AIZ</channel><format i:type=\"d:string\">T</format><model i:type=\"d:string\">A</model><language i:type=\"d:string\">${lang}</language><user i:type=\"d:string\">${user}</user><password i:type=\"d:string\">${pwd}</password><smoneyClientType i:type=\"d:string\">${ctype}</smoneyClientType><rooted i:type=\"d:string\">0</rooted>"
+    "${head}${fields}</Logon></v:Body></v:Envelope>"
+}
+
+/// Builds the Step-2 SOAP `Logon` XML payload exchanging `actCode` for tokens.
+pub fn build_tokenize_soap_body(config: Config, identifier: str, act_code: str) -> str {
+    let ver = xml_escape(config.service_version)
+    let lang = xml_escape(config.language)
+    let user = xml_escape(identifier.trim())
+    let code = xml_escape(act_code.trim())
+    let ctype = xml_escape(config.client_type)
+    let head = "<?xml version=\"1.0\" encoding=\"utf-8\"?><v:Envelope xmlns:i=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:d=\"http://www.w3.org/2001/XMLSchema\" xmlns:c=\"http://schemas.xmlsoap.org/soap/encoding/\" xmlns:v=\"http://schemas.xmlsoap.org/soap/envelope/\"><v:Body><Logon xmlns=\"Service\" id=\"o0\" c:root=\"1\">"
+    let fields = "<version i:type=\"d:string\">${ver}</version><channel i:type=\"d:string\">AIZ</channel><format i:type=\"d:string\">T</format><model i:type=\"d:string\">A</model><language i:type=\"d:string\">${lang}</language><user i:type=\"d:string\">${user}</user><password i:null=\"true\" /><smoneyClientType i:type=\"d:string\">${ctype}</smoneyClientType><rooted i:type=\"d:string\">0</rooted><actCode i:type=\"d:string\">${code}</actCode>"
+    "${head}${fields}</Logon></v:Body></v:Envelope>"
+}
+
+/// Wraps a SOAP XML body in a `POST` request with Izly SOAP headers.
+pub fn build_soap_request(config: Config, body: str) -> hemo.core.HttpRequest {
+    hemo.core.HttpRequest.post(config.soap_url, body)
+        .with_header("Content-Type", "text/xml;charset=utf-8")
+        .with_header("SOAPAction", "Service/Logon")
+        .with_header("clientVersion", config.service_version)
+        .with_header("smoneyClientType", config.client_type)
+        .with_header("User-Agent", config.user_agent)
+}
+
+/// Builds the authenticated `IsSessionValid` POST request used to fetch balance.
+pub fn build_balance_request(config: Config, ident: Identification) -> hemo.core.HttpRequest {
+    let w = std.json.Writer.new()
+    w.object { mut w => w.field_str("sessionId", ident.session_id) }
+    let req = hemo.core.HttpRequest.post(is_session_valid_url(config), w.finish())
+        .with_header("Content-Type", "application/json")
+    attach_rest_headers(move req, config, ident, "1.0", true)
+}
+
+/// Builds the authenticated `GetContactDetails` POST request used to fetch CROUS tariff.
+pub fn build_tariff_request(
+    config: Config,
+    ident: Identification,
+    receiver: str,
+) -> hemo.core.HttpRequest {
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.key("receiver")
+        w.object { mut w => w.field_str("Identifier", receiver) }
+    }
+    let req = hemo.core.HttpRequest.post(contact_details_url(config), w.finish())
+        .with_header("Content-Type", "application/json")
+    attach_rest_headers(move req, config, ident, "1.0", true)
+}
+
+/// Builds the authenticated `GetHomePageOperations` GET request.
+pub fn build_operations_request(
+    config: Config,
+    ident: Identification,
+    group: OperationGroup,
+    limit: u32,
+) -> hemo.core.HttpRequest {
+    let req = hemo.core.HttpRequest.get(operations_url(config, group, limit))
+    attach_rest_headers(move req, config, ident, "2.0", true)
+}
+
+/// Builds the `LogonLight` session refresh POST request carrying `passOTP`.
+pub fn build_refresh_request(
+    config: Config,
+    ident: Identification,
+    password: str,
+    pass_otp: str,
+) -> hemo.core.HttpRequest {
+    let req = hemo.core.HttpRequest.post(logon_light_url(config), "")
+        .with_header("Content-Type", "application/x-www-form-urlencoded")
+        .with_header("passOTP", pass_otp)
+        .with_header("password", password)
+    attach_rest_headers(move req, config, ident, "2.0", false)
+}
+
+priv fn attach_rest_headers(
+    move req: hemo.core.HttpRequest,
+    config: Config,
+    ident: Identification,
+    api_version: str,
+    include_session: bool,
+) -> hemo.core.HttpRequest {
+    let out = req
+        .with_header("Authorization", "Bearer ${ident.access_token}")
+        .with_header("channel", "AIZ")
+        .with_header("clientVersion", config.service_version)
+        .with_header("format", "T")
+        .with_header("language", config.language)
+        .with_header("model", "A")
+        .with_header("smoneyClientType", config.client_type)
+        .with_header("userId", ident.identifier)
+        .with_header("version", api_version)
+        .with_header("User-Agent", config.user_agent)
+    if include_session {
+        out.with_header("sessionId", ident.session_id)
+    } else {
+        out
+    }
+}
+
+priv fn xml_escape(raw: str) -> str {
+    raw
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&apos;")
+}
+
+priv fn strip_trailing_slash(url: str) -> str {
+    if url.ends_with("/") && url.len() > 1 {
+        let slice: view str = url[0..(url.len() - 1)]
+        slice.to_owned()
+    } else {
+        url.clone()
+    }
+}

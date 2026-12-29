@@ -1,0 +1,223 @@
+/// Izly CROUS payment route adapter for `hemo-cli` (mock + `--live`).
+namespace hemo.cli
+
+priv fn izly_mock_config() -> hemo.izly.Config {
+    hemo.izly.Config {
+        soap_url: "https://soap.izly.mock.local/Service.asmx",
+        rest_base_url: "https://rest.izly.mock.local/Service/PublicService.svc/rest",
+        cache_ttl_ms: 60_000,
+    }
+}
+
+priv fn izly_mock_ident() -> hemo.izly.Identification {
+    hemo.izly.Identification {
+        access_token: "synthetic-izly-access-token",
+        refresh_token: "synthetic-izly-refresh-token",
+        session_id: "synthetic-izly-sid-01",
+        user_id: "900042",
+        identifier: "camille.exemple@campus.mock.local",
+        seed: "ZGVtby16ZXJ1LXNlZWQ=",
+        counter: 0,
+    }
+}
+
+priv fn build_izly_mock_http(
+    options: CliOptions,
+) -> hemo.core.MockHttpTable needs { std.sys.Fs } fails { hemo.core.Error } {
+    let cfg = izly_mock_config()
+    let dir = std.path.join(options.fixtures_dir, "izly")
+    let soap_file = if options.route.service == "izly"
+        && (options.route.action == "tokenize" || options.route.action == "activate")
+    {
+        "tokenize.xml"
+    } else {
+        "login.xml"
+    }
+    hemo.core.load_mock_routes([
+        hemo.core.FixtureRoute { url: cfg.soap_url.clone(), path: std.path.join(dir, soap_file) },
+        hemo.core.FixtureRoute { url: hemo.izly.is_session_valid_url(cfg), path: std.path.join(dir, "balance.json") },
+        hemo.core.FixtureRoute { url: hemo.izly.contact_details_url(cfg), path: std.path.join(dir, "tariff.json") },
+        hemo.core.FixtureRoute { url: hemo.izly.operations_url(cfg, .Payments, 100), path: std.path.join(dir, "operations_payments.json") },
+        hemo.core.FixtureRoute { url: hemo.izly.operations_url(cfg, .TopUps, 100), path: std.path.join(dir, "operations_topups.json") },
+        hemo.core.FixtureRoute { url: hemo.izly.operations_url(cfg, .Transfers, 100), path: std.path.join(dir, "operations_transfers.json") },
+        hemo.core.FixtureRoute { url: hemo.izly.logon_light_url(cfg), path: std.path.join(dir, "refresh.json") },
+    ])?
+}
+
+priv fn dispatch_izly_mock(
+    options: CliOptions,
+    status_key: hemo.core.MessageKey,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let cfg = izly_mock_config()
+    let ident = izly_mock_ident()
+    let action = normalize_izly_action(options.route.action)
+    if action == "login" {
+        let data = hemo.izly.login(cfg, ident.identifier, "000000")?
+        return format_envelope_with("izly", "login", status_key, data, options.include_logs, options.compact)
+    }
+    if action == "tokenize" {
+        let data = hemo.izly.tokenize(cfg, "izly://camille.exemple@campus.mock.local/SYNTHETIC42")?
+        return format_envelope_with("izly", "tokenize", status_key, data, options.include_logs, options.compact)
+    }
+    if action == "refresh" {
+        let data = hemo.izly.refresh_session(cfg, ident, "000000")?
+        return format_envelope_with("izly", "refresh", status_key, data, options.include_logs, options.compact)
+    }
+    dispatch_izly_read(cfg, ident, action, .None, 100, options, status_key)?
+}
+
+priv fn run_live_izly(
+    options: CliOptions,
+) -> str needs {
+    std.sys.Env,
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    let cfg = resolve_live_izly_config(options)
+    let action = normalize_izly_action(options.route.action)
+    if action == "login" {
+        let identifier = require_env("HEMO_IZLY_IDENTIFIER")?
+        let password = require_env("HEMO_IZLY_PASSWORD")?
+        let data = hemo.izly.login(cfg, identifier, password)?
+        return format_envelope_with("izly", "login", .CliLiveComplete, data, options.include_logs, options.compact)
+    }
+    if action == "tokenize" {
+        let act_url = require_env("HEMO_IZLY_ACTIVATION_URL")?
+        let data = hemo.izly.tokenize(cfg, act_url)?
+        return format_envelope_with("izly", "tokenize", .CliLiveComplete, data, options.include_logs, options.compact)
+    }
+    if action == "otp" {
+        let seed = require_env("HEMO_IZLY_SEED")?
+        let counter = parse_env_u64("HEMO_IZLY_COUNTER", 0)?
+        let data = hemo.izly.generate_payment_otp(seed, counter)?
+        return format_envelope_with("izly", "otp", .CliLiveComplete, data, options.include_logs, options.compact)
+    }
+    let ident = resolve_live_izly_ident()?
+    if action == "refresh" {
+        let password = require_env("HEMO_IZLY_PASSWORD")?
+        let data = hemo.izly.refresh_session(cfg, ident, password)?
+        return format_envelope_with("izly", "refresh", .CliLiveComplete, data, options.include_logs, options.compact)
+    }
+    let group_opt = resolve_env_group()?
+    let limit = parse_env_u64("HEMO_IZLY_LIMIT", 100)?.to_u32()
+    dispatch_izly_read(cfg, ident, action, group_opt, limit, options, .CliLiveComplete)?
+}
+
+priv fn dispatch_izly_read(
+    cfg: hemo.izly.Config,
+    ident: hemo.izly.Identification,
+    action: str,
+    group_opt: Option<hemo.izly.OperationGroup>,
+    limit: u32,
+    options: CliOptions,
+    status_key: hemo.core.MessageKey,
+) -> str needs {
+    hemo.core.Http,
+    hemo.core.Cache,
+    hemo.core.Retry,
+    hemo.core.Clock,
+    hemo.core.Logger,
+    hemo.core.I18n,
+    hemo.core.CacheControl,
+    hemo.core.LoggerControl,
+} fails { hemo.core.Error } {
+    if action == "summary" {
+        let data = hemo.izly.fetch_summary(cfg, ident, limit)?
+        return format_envelope_with("izly", "summary", status_key, data, options.include_logs, options.compact)
+    }
+    if action == "balance" {
+        let data = hemo.izly.fetch_balance(cfg, ident)?
+        return format_envelope_with("izly", "balance", status_key, data, options.include_logs, options.compact)
+    }
+    if action == "tariff" {
+        let data = hemo.izly.fetch_tariff(cfg, ident)?
+        return format_envelope_with("izly", "tariff", status_key, data, options.include_logs, options.compact)
+    }
+    if action == "operations" {
+        let data = match group_opt {
+            .Some(g) => hemo.izly.fetch_operations(cfg, ident, g, limit)?
+            .None => hemo.izly.fetch_all_operations(cfg, ident, limit)?
+        }
+        return format_envelope_with("izly", "operations", status_key, data, options.include_logs, options.compact)
+    }
+    if action == "otp" {
+        let data = hemo.izly.generate_payment_otp(ident.seed, ident.counter)?
+        return format_envelope_with("izly", "otp", status_key, data, options.include_logs, options.compact)
+    }
+    fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, "izly ${action}")
+}
+
+priv fn normalize_izly_action(raw: str) -> str {
+    if raw.is_empty() {
+        "summary"
+    } else if raw == "transactions" || raw == "ops" {
+        "operations"
+    } else if raw == "qr" {
+        "otp"
+    } else if raw == "activate" {
+        "tokenize"
+    } else {
+        raw.clone()
+    }
+}
+
+priv fn resolve_live_izly_config(options: CliOptions) -> hemo.izly.Config needs { std.sys.Env } {
+    let defaults = hemo.izly.Config {}
+    let soap_url = std.sys.Env.var("HEMO_IZLY_SOAP_URL") ?? defaults.soap_url
+    let rest_base_url = if !options.base_url.is_empty() {
+        options.base_url.clone()
+    } else {
+        std.sys.Env.var("HEMO_IZLY_REST_URL") ?? defaults.rest_base_url
+    }
+    hemo.izly.Config { soap_url, rest_base_url }
+}
+
+priv fn resolve_live_izly_ident() -> hemo.izly.Identification needs { std.sys.Env } fails { hemo.core.Error } {
+    hemo.izly.Identification {
+        access_token: require_env("HEMO_IZLY_ACCESS_TOKEN")?,
+        refresh_token: std.sys.Env.var("HEMO_IZLY_REFRESH_TOKEN") ?? "",
+        session_id: require_env("HEMO_IZLY_SESSION_ID")?,
+        user_id: std.sys.Env.var("HEMO_IZLY_USER_ID") ?? "",
+        identifier: require_env("HEMO_IZLY_IDENTIFIER")?,
+        seed: std.sys.Env.var("HEMO_IZLY_SEED") ?? "",
+        counter: parse_env_u64("HEMO_IZLY_COUNTER", 0)?,
+    }
+}
+
+priv fn require_env(name: str) -> str needs { std.sys.Env } fails { hemo.core.Error } {
+    if std.sys.Env.var(name) is .Some(val) && !val.is_empty() {
+        return val
+    }
+    fail hemo.core.Error.auth_required("set ${name} environment variable")
+}
+
+priv fn parse_env_u64(name: str, fallback: u64) -> u64 needs { std.sys.Env } fails { hemo.core.Error } {
+    let .Some(raw) = std.sys.Env.var(name) else { return fallback }
+    let trimmed = raw.trim()
+    if trimmed.is_empty() { return fallback }
+    try { std.num.parse_u64(trimmed)? } catch {
+        std.Malformed { .. } => fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, "${name}=${raw}")
+        std.Overflow { .. } => fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, "${name}=${raw}")
+    }
+}
+
+priv fn resolve_env_group() -> Option<hemo.izly.OperationGroup> needs { std.sys.Env } fails { hemo.core.Error } {
+    let .Some(raw) = std.sys.Env.var("HEMO_IZLY_GROUP") else { return .None }
+    if raw.trim().is_empty() { return .None }
+    .Some(hemo.izly.OperationGroup.from_str(raw)?)
+}

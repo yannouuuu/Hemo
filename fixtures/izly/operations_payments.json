@@ -1,0 +1,20 @@
+{
+  "GetHomePageOperationsResult": {
+    "Result": [
+      {
+        "Id": 5001,
+        "Amount": 1.0,
+        "IsCredit": false,
+        "Date": "/Date(1765022400000+0100)/",
+        "Message": "Resto U — Campus Nord"
+      },
+      {
+        "Id": 5002,
+        "Amount": 1.1,
+        "IsCredit": false,
+        "Date": "/Date(1764936000000+0100)/",
+        "Message": "Virement"
+      }
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "GetHomePageOperationsResult": {
+    "Result": [
+      {
+        "Id": 5010,
+        "Amount": 15.0,
+        "IsCredit": true,
+        "Date": "/Date(1765108800000+0100)/",
+        "Message": "Rechargement par carte"
+      }
+    ]
+  }
+}

@@ -1,0 +1,148 @@
+/// Unit and mock-handler tests for `hemo-izly`: HOTP crypto parity, SOAP/REST
+/// request builders, XML/JSON parsers, error mapping, and effect-driven client.
+namespace hemo.izly
+
+priv fn mock_config() -> Config {
+    Config {
+        soap_url: "https://soap.izly.mock.local/Service.asmx",
+        rest_base_url: "https://rest.izly.mock.local/Service/PublicService.svc/rest",
+    }
+}
+
+priv fn mock_ident() -> Identification {
+    Identification {
+        access_token: "synthetic-access-token",
+        refresh_token: "synthetic-refresh-token",
+        session_id: "synthetic-sid-01",
+        user_id: "900123",
+        identifier: "student.demo@example.edu",
+        seed: "ZGVtby16ZXJ1LXNlZWQ=",
+        counter: 0,
+    }
+}
+
+test "generate_otp matches Izly/Zeru HMAC-SHA1 reference vectors including UTF-8 >= 0x80" {
+    assert generate_otp("ZGVtby16ZXJ1LXNlZWQ=", 0)? == "U6bc7VRhA0ECB3UcMhpiwRueKxU"
+    assert generate_otp("ZGVtby16ZXJ1LXNlZWQ=", 1)? == "tbbHMpKmDU-7c3t4Mfkn4U9Y22w"
+    assert generate_otp("ZGVtby16ZXJ1LXNlZWQ=", 42)? == "qb8VyE2PlsnTygU8IR_VhGuH5lo"
+    assert generate_otp("ZGVtby16ZXJ1LXNlZWQ=", 128)? == "5hNIU7tRSXuk37Aq-K_H-_DqQqY"
+    assert generate_otp("ZGVtby16ZXJ1LXNlZWQ=", 300)? == "4IrXlOHdSB-GXJiy3QlY-lfsvkE"
+
+    let payment = generate_payment_otp("MDEyMzQ1Njc4OWFiY2RlZg==", 128)?
+    assert payment.otp_code == "jyhj27-6Yx4ZHMko1197cTU3RME"
+    assert payment.counter == 128
+    assert payment.next_counter == 129
+    assert payment.ttl_seconds == 30
+
+    assert build_pass_otp("123456", "ZGVtby16ZXJ1LXNlZWQ=", 0)? == "123456U6bc7VRhA0ECB3UcMhpiwRueKxU"
+
+    let bad = try generate_otp("!!!not-base64!!!", 0)
+    assert bad.is_err()
+}
+
+test "parse_activation_link and parse_dotnet_date_ms handle edge cases" {
+    let (id, code) = parse_activation_link("izly://student.demo@example.edu/ACT998877/")?
+    assert id == "student.demo@example.edu"
+    assert code == "ACT998877"
+
+    let bad = try parse_activation_link("izly://onlyone")
+    assert bad.is_err()
+
+    assert parse_dotnet_date_ms("/Date(1765018800000+0100)/") == 1_765_018_800_000
+    assert parse_dotnet_date_ms("/Date(1765018800000-0500)/") == 1_765_018_800_000
+    assert parse_dotnet_date_ms("/Date(1765018800000)/") == 1_765_018_800_000
+    assert parse_dotnet_date_ms("not-a-date") == 0
+}
+
+test "SOAP login and tokenize parsers decode HTML-escaped inner XML cleanly" {
+    let login_xml = r#"<soap:Envelope><soap:Body><LogonResponse><LogonResult>&lt;LOGON&gt;&lt;SALT&gt;S123&lt;/SALT&gt;&lt;UID&gt;U456&lt;/UID&gt;&lt;/LOGON&gt;</LogonResult></LogonResponse></soap:Body></soap:Envelope>"#
+    let challenge = parse_login_response(login_xml)?
+    assert challenge.salt == "S123"
+    assert challenge.uid == "U456"
+
+    let tok_xml = r#"<soap:Envelope><soap:Body><LogonResponse><LogonResult>&lt;LOGON&gt;&lt;ACCESS_TOKEN&gt;acc&lt;/ACCESS_TOKEN&gt;&lt;REFRESH_TOKEN&gt;ref&lt;/REFRESH_TOKEN&gt;&lt;SID&gt;sid-1&lt;/SID&gt;&lt;USER_ID&gt;9001&lt;/USER_ID&gt;&lt;FNAME&gt;Camille&lt;/FNAME&gt;&lt;LNAME&gt;Exemple&lt;/LNAME&gt;&lt;EMAIL&gt;camille@example.edu&lt;/EMAIL&gt;&lt;UP&gt;14.50&lt;/UP&gt;&lt;SEED&gt;ZGVtby16ZXJ1LXNlZWQ=&lt;/SEED&gt;&lt;ALIAS&gt;camille@example.edu&lt;/ALIAS&gt;&lt;/LOGON&gt;</LogonResult></LogonResponse></soap:Body></soap:Envelope>"#
+    let tok = parse_tokenize_response(tok_xml)?
+    assert tok.identification.access_token == "acc"
+    assert tok.identification.session_id == "sid-1"
+    assert tok.profile.first_name == "Camille"
+    assert tok.balance_eur == 14.5
+}
+
+test "REST parsers normalize balance, scholarship tariff, operations, and Izly errors" {
+    let bal = parse_balance_response(r#"{"IsSessionValidResult":{"UP":{"BAL":"18.40","CASHBAL":"18.40"}}}"#)?
+    assert bal.amount_eur == 18.4
+    assert bal.currency == "EUR"
+
+    let tariff = parse_tariff_response(r#"{"GetContactDetailsResult":{"Result":{"IzlyProfile":{"NumeroTarif":"98","CodeSociete":10}}}}"#)?
+    assert tariff.tariff_number == .Some(98)
+    assert tariff.society_code == .Some(10)
+    assert tariff.is_scholarship
+    assert tariff.meal_price_eur == 1.0
+
+    let non_scholarship = parse_tariff_response(r#"{"GetContactDetailsResult":{"Result":{"IzlyProfile":{"NumeroTarif":1,"CodeSociete":10}}}}"#)?
+    assert !non_scholarship.is_scholarship
+
+    let ops = parse_operations_response(
+        r#"{"GetHomePageOperationsResult":{"Result":[{"Id":10,"Amount":1.0,"IsCredit":false,"Date":"/Date(1765018800000+0100)/","Message":"Virement"},{"Id":11,"Amount":12.0,"IsCredit":true,"Date":"/Date(1765100000000+0100)/","Message":""}]}}"#,
+        .Payments,
+    )?
+    assert ops.len() == 2
+    assert ops[0].label == "Paiement"
+    assert ops[0].amount_eur == -1.0
+    assert ops[1].label == "Paiement"
+    assert ops[1].amount_eur == 12.0
+
+    let expired = try parse_tariff_response(r#"{"Code":570,"ErrorMessage":"Session expired"}"#)
+    assert expired.is_err()
+    if expired is .Err(err) {
+        assert err.kind == .AuthExpired
+    }
+}
+
+test "client operations compose Http, Cache, Retry, and refresh_session cleanly" {
+    let cfg = mock_config()
+    let ident = mock_ident()
+    let table = hemo.core.MockHttpTable.new()
+        .with_ok(is_session_valid_url(cfg), r#"{"IsSessionValidResult":{"UP":{"BAL":"12.30"}}}"#)
+        .with_ok(contact_details_url(cfg), r#"{"GetContactDetailsResult":{"Result":{"IzlyProfile":{"NumeroTarif":98,"CodeSociete":10}}}}"#)
+        .with_ok(operations_url(cfg, .Payments, 100), r#"{"GetHomePageOperationsResult":{"Result":[{"Id":1,"Amount":1.0,"IsCredit":false,"Date":"/Date(1765018800000+0100)/","Message":"Resto U"}]}}"#)
+        .with_ok(operations_url(cfg, .TopUps, 100), r#"{"GetHomePageOperationsResult":{"Result":[{"Id":2,"Amount":15.0,"IsCredit":true,"Date":"/Date(1765105200000+0100)/","Message":"Rechargement CB"}]}}"#)
+        .with_ok(operations_url(cfg, .Transfers, 100), r#"{"GetHomePageOperationsResult":{"Result":[]}}"#)
+        .with_ok(logon_light_url(cfg), r#"{"LogonLightResult":{"Result":{"SessionId":"sid-02","Tokens":{"AccessToken":"new-acc","RefreshToken":"new-ref"}}}}"#)
+        .with_response("https://izly.mock.local/activate", hemo.core.HttpResponse {
+            status: 302,
+            headers: [hemo.core.Header { name: "Location", value: "izly://student.demo@example.edu/CODE42" }],
+            body: "",
+            final_url: "izly://student.demo@example.edu/CODE42",
+        })
+
+    provide {
+        hemo.core.Http.Mock(move table),
+        hemo.core.Clock.Fixed(1_765_000_000_000),
+        hemo.core.Cache.Memory(),
+        hemo.core.Retry.Immediate(hemo.core.RetryPolicy {}),
+        hemo.core.Logger.Memory(),
+        hemo.core.I18n.Catalog(.En),
+    } {
+        assert extract_activation_url("https://izly.mock.local/activate")? == "izly://student.demo@example.edu/CODE42"
+
+        let summary = fetch_summary(cfg, ident, 100)?
+        assert summary.balance.amount_eur == 12.3
+        assert summary.tariff is .Some(t) && t.is_scholarship
+        assert summary.transactions.len() == 2
+        // Sorted newest-first: top-up (1765105200000) before payment (1765018800000)
+        assert summary.transactions[0].id == "2"
+        assert summary.transactions[1].id == "1"
+
+        // Second balance read hits cache.
+        let _ = fetch_balance(cfg, ident)?
+        assert hemo.core.CacheControl.stats().hits >= 1
+
+        // Refresh increments OTP counter and updates tokens + session ID.
+        let refreshed = refresh_session(cfg, ident, "123456")?
+        assert refreshed.counter == 1
+        assert refreshed.session_id == "sid-02"
+        assert refreshed.access_token == "new-acc"
+        assert refreshed.refresh_token == "new-ref"
+    }
+}

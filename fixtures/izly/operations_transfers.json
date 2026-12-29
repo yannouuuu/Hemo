@@ -1,0 +1,13 @@
+{
+  "GetHomePageOperationsResult": {
+    "Result": [
+      {
+        "Id": 5020,
+        "Amount": 5.0,
+        "IsCredit": true,
+        "Date": "/Date(1764849600000+0100)/",
+        "Message": "Virement reçu"
+      }
+    ]
+  }
+}

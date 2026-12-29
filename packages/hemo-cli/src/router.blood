@@ -15,6 +15,7 @@ priv fn registered_services() -> Vec<ServiceSpec> {
         ServiceSpec { name: "scodoc", actions: "probe|init|semesters|bulletin|absences|histograms" },
         ServiceSpec { name: "moodle", actions: "public-config|site-info|courses|contents|assignments|files|announcements" },
         ServiceSpec { name: "ent", actions: "probe|dashboard|apps|news|courses|tasks|bookmarks|spaces|preferences" },
+        ServiceSpec { name: "izly", actions: "summary|balance|tariff|operations|otp|login|tokenize|refresh" },
     ]
 }
 
@@ -56,7 +57,8 @@ priv fn build_all_mock_http(
     let scodoc_table = build_scodoc_mock_http(options)?
     let moodle_table = build_moodle_mock_http(options)?
     let ent_table = build_ent_mock_http(options)?
-    scodoc_table.merge(move moodle_table).merge(move ent_table)
+    let izly_table = build_izly_mock_http(options)?
+    scodoc_table.merge(move moodle_table).merge(move ent_table).merge(move izly_table)
 }
 
 /// Builds the synthetic offline auth table for all registered service routes.
@@ -85,6 +87,7 @@ priv fn dispatch_service_mock(
     if svc == "scodoc" { return dispatch_scodoc(scodoc_mock_config(), options, .CliDemoComplete)? }
     if svc == "moodle" { return dispatch_moodle(moodle_mock_config(), options, .CliDemoComplete)? }
     if svc == "ent" { return dispatch_ent(ent_mock_config(options.ent_provider), options, .CliDemoComplete)? }
+    if svc == "izly" { return dispatch_izly_mock(options, .CliDemoComplete)? }
     fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, svc)
 }
 
@@ -106,5 +109,6 @@ priv fn dispatch_service_live(
     if svc == "scodoc" { return run_live_scodoc(options)? }
     if svc == "moodle" { return run_live_moodle(options)? }
     if svc == "ent" { return run_live_ent(options)? }
+    if svc == "izly" { return run_live_izly(options)? }
     fail hemo.core.Error.invalid_input(.ErrorUnknownCommand, svc)
 }

@@ -94,6 +94,11 @@ priv fn execute_native_with_redirects(
         }
         if is_redirect_status(response.status) {
             if response.headers.get("location") is .Some(loc) && hops < MAX_REDIRECT_HOPS {
+                // Stop redirecting on custom app URI schemes (e.g. `izly://...`)
+                // so callers can inspect `Location` / `final_url` directly.
+                if is_custom_scheme_location(loc) {
+                    return from_client_response(response, loc.trim())
+                }
                 let next_url = resolve_redirect_location(current.url, loc)
                 current = build_redirect_request(current, response.status, next_url)
                 hops += 1
@@ -107,6 +112,22 @@ priv fn execute_native_with_redirects(
 
 priv fn is_redirect_status(status: u16) -> bool {
     status == 301 || status == 302 || status == 303 || status == 307 || status == 308
+}
+
+priv fn is_custom_scheme_location(location: str) -> bool {
+    let trimmed = location.trim()
+    if trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("/")
+    {
+        return false
+    }
+    try {
+        let idx = trimmed.find("://")?
+        idx > 0
+    } catch {
+        NotFound { .. } => false
+    }
 }
 
 priv fn build_redirect_request(

@@ -1,0 +1,150 @@
+/// Normalized domain types for the Izly CROUS student payment protocol
+/// (SOAP `Logon`, REST `IsSessionValid`, `GetContactDetails`,
+/// `GetHomePageOperations`, `LogonLight`, and offline HMAC-SHA1 payment OTPs).
+namespace hemo.izly
+
+/// Official student RU meal price in EUR (1.00 EUR for active student accounts).
+pub const STUDENT_MEAL_PRICE_EUR: f64 = 1.0
+
+/// Izly operation category passed to `GetHomePageOperations?transactionGroup=`.
+@derive(Copy, Eq, Show, std.Json)
+pub enum OperationGroup {
+    Payments
+    TopUps
+    Transfers
+}
+
+/// Returns the numeric Izly wire group (`0` payments, `1` top-ups, `2` transfers).
+pub fn OperationGroup.code(group: OperationGroup) -> u32 {
+    match group {
+        .Payments => 0
+        .TopUps => 1
+        .Transfers => 2
+    }
+}
+
+/// Parses a CLI/query group name (`payments`, `topups`, `transfers`, or `0`/`1`/`2`).
+pub fn OperationGroup.from_str(raw: str) -> OperationGroup fails { hemo.core.Error } {
+    let t = raw.trim()
+    if t == "payments" || t == "paiements" || t == "0" {
+        .Payments
+    } else if t == "topups" || t == "recharges" || t == "rechargements" || t == "1" {
+        .TopUps
+    } else if t == "transfers" || t == "virements" || t == "2" {
+        .Transfers
+    } else {
+        fail hemo.core.Error.invalid_input(.ErrorInvalidArgument, t)
+    }
+}
+
+/// Fallback French display label when an Izly operation omits `Message`.
+pub fn OperationGroup.default_label(group: OperationGroup) -> str {
+    match group {
+        .Payments => "Paiement"
+        .TopUps => "Rechargement"
+        .Transfers => "Virement"
+    }
+}
+
+/// Step-1 SOAP `Logon` challenge returned before email/SMS activation.
+@derive(Eq, Show, std.Json)
+pub struct LoginChallenge {
+    pub salt: str
+    pub uid: str
+}
+
+/// Active Izly session state persisted by consumers (tokens, session ID, OTP seed).
+@derive(Eq, Show, std.Json)
+pub struct Identification {
+    pub access_token: str
+    pub refresh_token: str
+    pub session_id: str
+    pub user_id: str
+    pub identifier: str
+    pub seed: str
+    pub counter: u64 = 0
+}
+
+/// Student account profile extracted during Step-2 activation (`tokenize`).
+@derive(Eq, Show, std.Json)
+pub struct Profile {
+    pub first_name: str
+    pub last_name: str
+    pub email: str
+    pub identifier: str
+}
+
+/// Normalized account balance returned by `IsSessionValid`.
+@derive(Eq, Show, std.Json)
+pub struct Balance {
+    pub amount_eur: f64
+    pub cash_amount_eur: Option<f64> = .None
+    pub currency: str = "EUR"
+}
+
+/// Complete Step-2 activation payload (`tokenize`) containing session & profile.
+@derive(Eq, Show, std.Json)
+pub struct TokenizeResult {
+    pub identification: Identification
+    pub profile: Profile
+    pub balance_eur: f64
+}
+
+/// CROUS tariff metadata from `GetContactDetails` (`Result.IzlyProfile`).
+/// `tariff_number == 98` (national scholarship) or `2..=89` (regional) indicates
+/// a scholarship holder (`is_scholarship == true`).
+@derive(Copy, Eq, Show, std.Json)
+pub struct Tariff {
+    pub tariff_number: Option<i64> = .None
+    pub society_code: Option<i64> = .None
+    pub is_scholarship: bool = false
+    pub meal_price_eur: f64 = 1.0
+}
+
+/// Returns true when a CROUS `NumeroTarif` code denotes a scholarship student.
+pub fn is_scholarship_tariff(tariff_number: Option<i64>) -> bool {
+    let .Some(n) = tariff_number else { return false }
+    n == 98 || (n >= 2 && n <= 89)
+}
+
+/// Single normalized Izly transaction from `GetHomePageOperations`.
+@derive(Eq, Show, std.Json)
+pub struct Transaction {
+    pub id: str
+    pub timestamp_ms: i64
+    pub raw_date: str
+    pub label: str
+    pub amount_eur: f64
+    pub is_credit: bool
+    pub group: OperationGroup
+}
+
+/// Offline payment QR / HOTP token derived from `Identification.seed` + `counter`.
+@derive(Eq, Show, std.Json)
+pub struct PaymentOtp {
+    pub otp_code: str
+    pub counter: u64
+    pub next_counter: u64
+    pub ttl_seconds: u32 = 30
+}
+
+/// Combined wallet snapshot (balance, optional CROUS tariff, merged history).
+@derive(Eq, Show, std.Json)
+pub struct AccountSummary {
+    pub balance: Balance
+    pub tariff: Option<Tariff> = .None
+    pub transactions: Vec<Transaction>
+}
+
+/// Configurable Izly SOAP/REST endpoints and client headers.
+@derive(Eq, Show)
+pub struct Config {
+    pub soap_url: str = "https://soap.izly.fr/Service.asmx"
+    pub rest_base_url: str = "https://rest.izly.fr/Service/PublicService.svc/rest"
+    pub service_version: str = "7.0"
+    pub client_type: str = "PART"
+    pub user_agent: str = "ksoap2-android/2.6.0+"
+    pub language: str = "fr"
+    pub service_id: str = "izly"
+    pub cache_ttl_ms: u64 = 60_000
+}

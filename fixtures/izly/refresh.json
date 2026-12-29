@@ -1,0 +1,11 @@
+{
+  "LogonLightResult": {
+    "Result": {
+      "SessionId": "synthetic-izly-sid-02",
+      "Tokens": {
+        "AccessToken": "synthetic-izly-access-token-v2",
+        "RefreshToken": "synthetic-izly-refresh-token-v2"
+      }
+    }
+  }
+}

@@ -1,0 +1,325 @@
+/// Pure SOAP XML and REST JSON parsers for Izly responses (zero `needs`).
+namespace hemo.izly
+
+/// Parses the Step-1 SOAP `Logon` XML response (`<SALT>`, `<UID>`).
+pub fn parse_login_response(raw_xml: str) -> LoginChallenge fails { hemo.core.Error } {
+    let inner = extract_logon_inner_xml(raw_xml)?
+    let .Some(salt) = extract_xml_tag(inner, "SALT") else {
+        fail hemo.core.Error.parse("Izly Logon response missing <SALT>")
+    }
+    let .Some(uid) = extract_xml_tag(inner, "UID") else {
+        fail hemo.core.Error.parse("Izly Logon response missing <UID>")
+    }
+    LoginChallenge { salt, uid }
+}
+
+/// Parses the Step-2 SOAP `Logon` activation response into session, profile & balance.
+pub fn parse_tokenize_response(raw_xml: str) -> TokenizeResult fails { hemo.core.Error } {
+    let inner = extract_logon_inner_xml(raw_xml)?
+    let access_token = require_xml_tag(inner, "ACCESS_TOKEN")?
+    let refresh_token = require_xml_tag(inner, "REFRESH_TOKEN")?
+    let session_id = require_xml_tag(inner, "SID")?
+    let user_id = require_xml_tag(inner, "USER_ID")?
+    let first_name = require_xml_tag(inner, "FNAME")?
+    let last_name = require_xml_tag(inner, "LNAME")?
+    let email = require_xml_tag(inner, "EMAIL")?
+    let balance_raw = extract_xml_tag(inner, "UP") ?? (extract_xml_tag(inner, "BALANCE") ?? "0")
+    let balance_eur = parse_f64_or(balance_raw, 0.0)
+    let seed = extract_xml_tag(inner, "SEED") ?? ""
+    let alias = extract_xml_tag(inner, "ALIAS") ?? (extract_xml_tag(inner, "UID") ?? "")
+
+    TokenizeResult {
+        identification: Identification {
+            access_token,
+            refresh_token,
+            session_id,
+            user_id,
+            identifier: alias.clone(),
+            seed,
+            counter: 0,
+        },
+        profile: Profile { first_name, last_name, email, identifier: alias },
+        balance_eur,
+    }
+}
+
+/// Parses `IsSessionValid` JSON (`IsSessionValidResult.UP.BAL` / `CASHBAL`).
+pub fn parse_balance_response(raw_json: str) -> Balance fails { hemo.core.Error } {
+    let doc = parse_json_doc(raw_json)?
+    let root = doc.root()
+    check_izly_json_error(root)?
+    let .Some(res) = root.get("IsSessionValidResult") else {
+        fail hemo.core.Error.parse("missing IsSessionValidResult")
+    }
+    let .Some(up) = res.get("UP") else {
+        fail hemo.core.Error.parse("missing IsSessionValidResult.UP")
+    }
+    let .Some(amount_eur) = json_flex_f64(up, "BAL") else {
+        fail hemo.core.Error.parse("missing IsSessionValidResult.UP.BAL")
+    }
+    let cash_amount_eur = json_flex_f64(up, "CASHBAL")
+    Balance { amount_eur, cash_amount_eur, currency: "EUR" }
+}
+
+/// Parses `GetContactDetails` JSON (`Result.IzlyProfile.{NumeroTarif, CodeSociete}`).
+pub fn parse_tariff_response(raw_json: str) -> Tariff fails { hemo.core.Error } {
+    let doc = parse_json_doc(raw_json)?
+    let root = doc.root()
+    check_izly_json_error(root)?
+    let .Some(res) = root.get("GetContactDetailsResult") else {
+        fail hemo.core.Error.parse("missing GetContactDetailsResult")
+    }
+    let .Some(details) = res.get("Result") else {
+        fail hemo.core.Error.parse("missing GetContactDetailsResult.Result")
+    }
+    let .Some(profile) = details.get("IzlyProfile") else {
+        fail hemo.core.Error.parse("missing IzlyProfile in contact details")
+    }
+    let tariff_number = json_flex_i64(profile, "NumeroTarif")
+    let society_code = json_flex_i64(profile, "CodeSociete")
+    Tariff {
+        tariff_number,
+        society_code,
+        is_scholarship: is_scholarship_tariff(tariff_number),
+        meal_price_eur: STUDENT_MEAL_PRICE_EUR,
+    }
+}
+
+/// Parses `GetHomePageOperations` JSON into normalized signed `Transaction` items.
+pub fn parse_operations_response(
+    raw_json: str,
+    group: OperationGroup,
+) -> Vec<Transaction> fails { hemo.core.Error } {
+    let doc = parse_json_doc(raw_json)?
+    let root = doc.root()
+    check_izly_json_error(root)?
+    let .Some(res) = root.get("GetHomePageOperationsResult") else {
+        fail hemo.core.Error.parse("missing GetHomePageOperationsResult")
+    }
+    let .Some(list) = res.get("Result") else {
+        fail hemo.core.Error.parse("missing GetHomePageOperationsResult.Result")
+    }
+    if !list.is_array() {
+        fail hemo.core.Error.parse("expected array in GetHomePageOperationsResult.Result")
+    }
+    let out: Vec<Transaction> = []
+    for i in 0..list.len() {
+        if list.at(i) is .Some(item) {
+            if parse_single_operation(item, group) is .Some(tx) {
+                out.push(tx)
+            }
+        }
+    }
+    out
+}
+
+/// Parses `LogonLight` JSON and returns an updated `Identification` with `next_counter`.
+pub fn parse_refresh_response(
+    raw_json: str,
+    previous: Identification,
+    next_counter: u64,
+) -> Identification fails { hemo.core.Error } {
+    let doc = parse_json_doc(raw_json)?
+    let root = doc.root()
+    check_izly_json_error(root)?
+    let .Some(res) = root.get("LogonLightResult") else {
+        fail hemo.core.Error.parse("missing LogonLightResult")
+    }
+    let .Some(inner) = res.get("Result") else {
+        fail hemo.core.Error.parse("missing LogonLightResult.Result")
+    }
+    let session_id = json_str(inner, "SessionId") ?? previous.session_id.clone()
+    let access_token = match inner.get("Tokens") {
+        .Some(t) => json_str(t, "AccessToken") ?? previous.access_token.clone()
+        .None => previous.access_token.clone()
+    }
+    let refresh_token = match inner.get("Tokens") {
+        .Some(t) => json_str(t, "RefreshToken") ?? previous.refresh_token.clone()
+        .None => previous.refresh_token.clone()
+    }
+    Identification {
+        access_token,
+        refresh_token,
+        session_id,
+        user_id: previous.user_id.clone(),
+        identifier: previous.identifier.clone(),
+        seed: previous.seed.clone(),
+        counter: next_counter,
+    }
+}
+
+/// Parses ASP.NET JSON dates (`/Date(1765018800000+0100)/`) into epoch milliseconds.
+pub fn parse_dotnet_date_ms(raw: str) -> i64 {
+    let trimmed = raw.trim()
+    if !trimmed.starts_with("/Date(") {
+        return 0
+    }
+    let start: u64 = 6
+    let i = start
+    if i < trimmed.len() && trimmed.byte(i) == '-' {
+        i += 1
+    }
+    while i < trimmed.len() {
+        let b = trimmed.byte(i)
+        if b < '0' || b > '9' { break }
+        i += 1
+    }
+    if i <= start { return 0 }
+    let digits: view str = trimmed[start..i]
+    try { std.num.parse_i64(digits.to_owned())? } catch {
+        std.Malformed { .. } => 0
+        std.Overflow { .. } => 0
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Internal XML & JSON helpers
+// ---------------------------------------------------------------------------
+
+priv fn extract_logon_inner_xml(raw_xml: str) -> str fails { hemo.core.Error } {
+    let .Some(raw_result) = extract_xml_tag(raw_xml, "LogonResult") else {
+        if extract_xml_tag(raw_xml, "Msg") is .Some(msg) && !msg.is_empty() {
+            fail hemo.core.Error.auth_required(decode_xml_entities(msg))
+        }
+        fail hemo.core.Error.parse("missing <LogonResult> in Izly SOAP response")
+    }
+    let decoded = decode_xml_entities(raw_result)
+    if extract_xml_tag(decoded, "Error") is .Some(_) {
+        let msg = extract_xml_tag(decoded, "Msg") ?? "Izly SOAP error"
+        fail hemo.core.Error.auth_required(msg)
+    }
+    decoded
+}
+
+priv fn require_xml_tag(xml: str, tag: str) -> str fails { hemo.core.Error } {
+    let .Some(val) = extract_xml_tag(xml, tag) else {
+        fail hemo.core.Error.parse("Izly XML response missing <${tag}>")
+    }
+    val
+}
+
+priv fn extract_xml_tag(xml: str, tag: str) -> Option<str> {
+    let open = "<${tag}>"
+    let close = "</${tag}>"
+    let start = try { xml.find(open)? + open.len() } catch { NotFound { .. } => return .None }
+    let end = try { xml.find_from(close, start)? } catch { NotFound { .. } => return .None }
+    if end < start { return .None }
+    let slice: view str = xml[start..end]
+    .Some(slice.to_owned().trim())
+}
+
+priv fn decode_xml_entities(raw: str) -> str {
+    raw
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+priv fn parse_json_doc(raw_json: str) -> std.json.Doc fails { hemo.core.Error } {
+    try {
+        std.json.Doc.parse(raw_json)?
+    } catch {
+        std.json.Bad { .. } => fail hemo.core.Error.parse("invalid Izly JSON response")
+    }
+}
+
+priv fn check_izly_json_error(root: std.json.DocNode) fails { hemo.core.Error } {
+    let code_opt = json_flex_i64(root, "Code")
+    let msg_opt = json_str(root, "ErrorMessage")
+    if code_opt is .Some(code) {
+        let msg = msg_opt ?? "Izly API error code ${code}"
+        if code == 140 || code == 570 || code == 571 {
+            fail hemo.core.Error.auth_expired(msg)
+        }
+        fail hemo.core.Error.http_status(400, msg)
+    }
+    if msg_opt is .Some(msg) && !msg.is_empty() {
+        fail hemo.core.Error.http_status(400, msg)
+    }
+}
+
+priv fn parse_single_operation(
+    node: std.json.DocNode,
+    group: OperationGroup,
+) -> Option<Transaction> {
+    if !node.is_object() { return .None }
+    let .Some(id) = json_flex_str(node, "Id") else { return .None }
+    let .Some(raw_amount) = json_flex_f64(node, "Amount") else { return .None }
+    let .Some(is_credit) = json_bool(node, "IsCredit") else { return .None }
+    let raw_date = json_str(node, "Date") ?? ""
+    let timestamp_ms = parse_dotnet_date_ms(raw_date)
+    let raw_msg = (json_str(node, "Message") ?? "").trim()
+    let base_label = if raw_msg.is_empty() { group.default_label() } else { raw_msg }
+    let label = if group is .Payments && base_label == "Virement" {
+        "Paiement"
+    } else {
+        base_label
+    }
+    let amount_eur = if is_credit { raw_amount } else { 0.0 - raw_amount }
+    .Some(Transaction { id, timestamp_ms, raw_date, label, amount_eur, is_credit, group })
+}
+
+priv fn json_str(node: std.json.DocNode, key: str) -> Option<str> {
+    if node.get(key) is .Some(c) { c.as_str() } else { .None }
+}
+
+priv fn json_bool(node: std.json.DocNode, key: str) -> Option<bool> {
+    if node.get(key) is .Some(c) { c.as_bool() } else { .None }
+}
+
+priv fn json_flex_str(node: std.json.DocNode, key: str) -> Option<str> {
+    let .Some(c) = node.get(key) else { return .None }
+    if c.as_str() is .Some(s) {
+        .Some(s)
+    } else if c.as_i64() is .Some(i) {
+        .Some("${i}")
+    } else if c.as_u64() is .Some(u) {
+        .Some("${u}")
+    } else {
+        .None
+    }
+}
+
+priv fn json_flex_i64(node: std.json.DocNode, key: str) -> Option<i64> {
+    let .Some(c) = node.get(key) else { return .None }
+    if c.as_i64() is .Some(i) {
+        return .Some(i)
+    }
+    if c.as_str() is .Some(s) {
+        let trimmed = s.trim()
+        if trimmed.is_empty() { return .None }
+        return try { .Some(std.num.parse_i64(trimmed)?) } catch {
+            std.Malformed { .. } => .None
+            std.Overflow { .. } => .None
+        }
+    }
+    .None
+}
+
+priv fn json_flex_f64(node: std.json.DocNode, key: str) -> Option<f64> {
+    let .Some(c) = node.get(key) else { return .None }
+    if c.as_f64() is .Some(f) {
+        return .Some(f)
+    }
+    if c.as_i64() is .Some(i) {
+        return .Some(i.to_f64())
+    }
+    if c.as_str() is .Some(s) {
+        let trimmed = s.trim().replace(",", ".")
+        if trimmed.is_empty() { return .None }
+        return try { .Some(std.num.parse_f64(trimmed)?) } catch {
+            std.Malformed { .. } => .None
+        }
+    }
+    .None
+}
+
+priv fn parse_f64_or(raw: str, fallback: f64) -> f64 {
+    let trimmed = raw.trim().replace(",", ".")
+    if trimmed.is_empty() { return fallback }
+    try { std.num.parse_f64(trimmed)? } catch {
+        std.Malformed { .. } => fallback
+    }
+}
