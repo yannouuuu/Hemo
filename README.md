@@ -4,7 +4,7 @@
 
 <br>
 
-Modular, effect-driven clients for **Scodoc_Notes**, **Moodle**, and **ENT portals** — running identically over native Blood TLS 1.3 + CAS SSO and deterministic offline mocks.
+Modular, effect-driven clients for **Scodoc_Notes**, **Moodle**, **ENT portals**, and **Izly (CROUS)** — running identically over native Blood TLS 1.3 + CAS/SOAP/REST and deterministic offline mocks.
 
 <br>
 
@@ -25,7 +25,7 @@ Modular, effect-driven clients for **Scodoc_Notes**, **Moodle**, and **ENT porta
 
 ## Why Hemo
 
-- **One client, any transport.** Domain packages (`hemo-scodoc`, `hemo-moodle`, `hemo-ent`) stay pure (`caps: []`) and express HTTP, auth, caching, retries, time, logging, and i18n through Blood algebraic effects. Swap `hemo.live.Http.Live` for `hemo.core.Http.Mock` in a single `provide` block.
+- **One client, any transport.** Domain packages (`hemo-scodoc`, `hemo-moodle`, `hemo-ent`, `hemo-izly`) stay pure (`caps: []`) and express HTTP, auth, caching, retries, time, logging, and i18n through Blood algebraic effects. Swap `hemo.live.Http.Live` for `hemo.core.Http.Mock` in a single `provide` block.
 - **Zero legacy API noise.** Hides ScoDoc's mixed `"~"`/`"15.42"` grade formats and Moodle's `wsfunction` parameter arrays, HTTP-200 exceptions, and CAS `lib/ajax/service.php` batch envelopes behind strict `@derive(Eq, Show, std.Json)` types.
 - **100% Blood, built to extend.** Native TLS 1.3, `CookieJar`, Apereo CAS login, and EN/FR localization — zero external runtimes. Pull only the service package you need.
 
@@ -60,6 +60,7 @@ graph TD
     ScoDoc["hemo-scodoc<br/>UE · Resources · SAÉ · Grades · Absences"]
     Moodle["hemo-moodle<br/>REST & AJAX/CAS · Courses · Sections · Deadlines"]
     Ent["hemo-ent<br/>Dashboard · Apps · News · Todos · Bookmarks · Spaces"]
+    Izly["hemo-izly<br/>SOAP/REST · Balance · Tariff · History · HOTP QR"]
     Dir["hemo-directory<br/>University Registry · Presets (lille, ...)"]
     Live["hemo-live<br/>Blood HTTP · TLS 1.3/1.2 · CookieJar · Apereo CAS"]
     CLI["hemo-cli<br/>Localized JSON CLI (--live / offline)"]
@@ -67,6 +68,7 @@ graph TD
     Core --> ScoDoc
     Core --> Moodle
     Core --> Ent
+    Core --> Izly
     Core --> Live
     ScoDoc --> Dir
     Moodle --> Dir
@@ -74,6 +76,7 @@ graph TD
     ScoDoc --> CLI
     Moodle --> CLI
     Ent --> CLI
+    Izly --> CLI
     Dir --> CLI
     Live --> CLI
 ```
@@ -88,6 +91,7 @@ graph TD
 | **[`hemo-scodoc`](packages/hemo-scodoc/)** | `hemo-core` | Instance-agnostic ScoDoc_Notes / Passerelle client (`InitialSession`, BUT & DUT `Bulletin`, `TeachingUnit`, `AbsenceReport`, `SemesterHistograms`) ([docs](packages/hemo-scodoc/README.md)) |
 | **[`hemo-moodle`](packages/hemo-moodle/)** | `hemo-core` | Ergonomic Moodle types (`PublicConfig`, `MoodleUser`, `Course`, `CourseSection`, `Assignment`, `Announcement`), `QueryBuilder`, REST + AJAX/CAS transport ([docs](packages/hemo-moodle/README.md)) |
 | **[`hemo-ent`](packages/hemo-ent/)** | `hemo-core` | Multi-provider ENT client with automatic engine detection (`ProviderKind.Auto`), capability matrix (`ProviderCapabilities`), per-instance `EndpointPaths`, and isolated adapters (starting with `typo3` full read/write CRUD) ([docs](packages/hemo-ent/README.md)) |
+| **[`hemo-izly`](packages/hemo-izly/)** | `hemo-core` | Pure Blood Izly CROUS payment client (SOAP `Logon`/activation, REST balance, CROUS scholarship tariff, merged operations, `LogonLight` refresh, and offline HMAC-SHA1 HOTP payment codes) ([docs](packages/hemo-izly/README.md)) |
 | **[`hemo-directory`](packages/hemo-directory/)** | `hemo-core`, services | Pure (`caps: []`) extensible university preset registry resolving short IDs like `"lille"` into ready-to-use `hemo-ent`, `hemo-moodle`, and `hemo-scodoc` configs ([docs](packages/hemo-directory/README.md)) |
 | **[`hemo-live`](packages/hemo-live/)** | `hemo-core`, `http` | Live 100% Blood HTTPS/TLS 1.3 (with automatic TLS 1.2 fallback for legacy servers), `CookieJar`, redirect middleware, and dynamic Apereo CAS SSO |
 | **[`hemo-cli`](packages/hemo-cli/)** | workspace | EN/FR JSON CLI running live university queries (`--live`) or offline synthetic demos |
@@ -153,7 +157,7 @@ blood run hemo.cli.main -- moodle contents --course 101
 
 | Command | Description |
 |---|---|
-| `demo` | Combined ScoDoc + Moodle + ENT mock showcase with cache stats |
+| `demo` | Combined ScoDoc + Moodle + ENT + Izly mock showcase with cache stats |
 | `universities [query]` | List or search built-in university presets (`lille`, etc.) as JSON |
 | `scodoc probe [--live --url ...]` | Discover Passerelle SSO/CAS redirect URL without credentials |
 | `scodoc init` | Bootstrap Passerelle session config, semesters & latest snapshot |
@@ -177,6 +181,12 @@ blood run hemo.cli.main -- moodle contents --course 101
 | `ent bookmarks` | Personal portal bookmarks (`seum`) |
 | `ent spaces` | Subscribable thematic campus spaces + CSRF token |
 | `ent preferences` | Dashboard widget layout preferences + CSRF token |
+| `izly summary` | Combined Izly balance, CROUS tariff & merged transaction history |
+| `izly balance` | Real-time Izly EUR balance (`IsSessionValid`) |
+| `izly tariff` | CROUS student tariff & scholarship status (`GetContactDetails`) |
+| `izly operations` | Payments, top-ups & transfers sorted newest-first (`GetHomePageOperations`) |
+| `izly otp` | Offline HMAC-SHA1 payment QR code & next counter |
+| `izly login` / `tokenize` / `refresh` | 2-step SOAP login/activation and `LogonLight` session refresh |
 
 **Global flags:** `--live`, `--json` (auto-enabled when piped), `-u` / `--university <id>` (or `HEMO_UNIVERSITY`), `--unit <id>` (or `HEMO_SCODOC_UNIT`), `--url <base_url>`, `--provider <auto|typo3>` (or `HEMO_ENT_PROVIDER`), `--lang <en|fr>` (or `HEMO_LANG`), `--fixtures <dir>`, `--logs`, `--compact`, `-h` / `--help`.
 
@@ -194,6 +204,7 @@ blood run hemo.cli.main -- moodle contents --course 101
 | `hemo-scodoc` Package Guide | [packages/hemo-scodoc/README.md](packages/hemo-scodoc/README.md) · [FR](packages/hemo-scodoc/README.fr.md) |
 | `hemo-moodle` Package Guide | [packages/hemo-moodle/README.md](packages/hemo-moodle/README.md) · [FR](packages/hemo-moodle/README.fr.md) |
 | `hemo-ent` Package Guide | [packages/hemo-ent/README.md](packages/hemo-ent/README.md) · [FR](packages/hemo-ent/README.fr.md) |
+| `hemo-izly` Package Guide | [packages/hemo-izly/README.md](packages/hemo-izly/README.md) · [FR](packages/hemo-izly/README.fr.md) |
 | `hemo-directory` Package Guide | [packages/hemo-directory/README.md](packages/hemo-directory/README.md) · [FR](packages/hemo-directory/README.fr.md) |
 | Contributing Guide | [CONTRIBUTING.md](CONTRIBUTING.md) · [FR](CONTRIBUTING.fr.md) |
 | AI Agent Guide | [AGENT.md](AGENT.md) |
